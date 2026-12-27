@@ -58,6 +58,7 @@ end
 local cfg = {
 	vars = {
 		walkspeedenabled = false,
+		antiglide = false,
 		walkspeed = 45,
 		walkdynamic = false,
 		walkspeed2 = 1.5,
@@ -51256,6 +51257,36 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		 return true
 		end
 		t1:Add("showers",function(ctx)
+			if cfg.detected.fastshowertween then
+				-- 1.2: oldest eligible star in the last second before impact.
+				local now=os.clock()
+				local target,star
+				for pos,row in pairs(t18.shower) do
+					if row.Field~=u66 or row.End<=now or not allowed(ctx,pos,ctx.xflame) then continue end
+					local readyAt=row.End-1
+					if readyAt>now then
+						ctx.fastShowerAt=math.min(ctx.fastShowerAt or math.huge,readyAt)
+					elseif not star or row.Start<star.Start then
+						target,star=pos,row
+					end
+				end
+				if not target then return end
+				local distanceSquared=distance2d(target,HumanoidRootPart.Position)
+				local travel
+				if distanceSquared>25 then
+					travel=TweenService:Create(HumanoidRootPart,
+						TweenInfo.new(math.sqrt(distanceSquared)/800,Enum.EasingStyle.Linear,Enum.EasingDirection.Out),
+						{CFrame=CFrame.new(target)})
+					travel:Play()
+				end
+				-- Heartbeat also checks higher priorities and removes expired targets.
+				while not ctx.cancelled and not ctx.cancelled2 and t18.shower[target]==star and os.clock()<star.End
+					and cfg.autofarm.farmshowers and cfg.detected.fastshowertween do
+					RunService.Heartbeat:Wait()
+				end
+				if travel and travel.PlaybackState==Enum.PlaybackState.Playing then travel:Cancel() end
+				return true
+			end
 		 return catchLanding(ctx,t18.shower,1.75,5,true)
 		end,true,"showers",{"loot","nowait"})
 		local function hitCrosshair(i,move13,mode)
@@ -52074,6 +52105,12 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 			if not t1.task2 then return end
 			if context.orderVersion~=p.version then context.cancelled2=true return end
+			-- A tracked star can enter its tween window during a lower-ranked action.
+			if context.fastShowerAt and now>=context.fastShowerAt and cfg.autofarm.farmshowers
+				and cfg.detected.fastshowertween and t1.priority.showers<t1.task2.priority then
+				context.cancelled2=true
+				return
+			end
 			if context.lobSlot and t1.priority.lobs<t1.task2.priority and bestLob(context,now) then
 			 context.cancelled2=true
 			 return
@@ -66832,6 +66869,57 @@ more accurate dodging]],
 						end)
 					end
 				end, "vars", "walkspeedenabled")
+
+				-- Cancel residual ground motion without adding speed or changing vertical velocity.
+				Movement.AddSwitch("Anti Glide", function(enabled)
+					connections:Cancel("AntiGlide")
+					if not enabled then return end
+
+					local previousRoot,brakeTime=nil,0
+					connections:Add("AntiGlide",RunService.PreSimulation:Connect(function(dt)
+						local character=localPlayer.Character
+						if not character or not state or state.stop or state.fasttween or state.tweennoclip then
+							brakeTime=0
+							return
+						end
+						local human=character:FindFirstChildOfClass("Humanoid")
+						local rootPart=human and human.RootPart
+						if not rootPart or rootPart.Anchored or human.Health<=0 or human.Sit or human.PlatformStand
+							or human.Jump or human.FloorMaterial==Enum.Material.Air
+							or human:GetState()~=Enum.HumanoidStateType.Running then
+							brakeTime=0
+							return
+						end
+						if previousRoot~=rootPart then
+							previousRoot,brakeTime=rootPart,0
+						end
+
+						local velocity=rootPart.AssemblyLinearVelocity
+						local vx,vz=velocity.X,velocity.Z
+						local direction=human.MoveDirection
+						local x,z=direction.X,direction.Z
+						local lengthSquared=x*x+z*z
+						local speedSquared=vx*vx+vz*vz
+						local nextX,nextZ=0,0
+						if lengthSquared>0.0001 then
+							-- Keep only forward momentum. A reversal brakes before the new step.
+							if human.WalkSpeed<30 and speedSquared<30*30 then
+								brakeTime=0
+								return
+							end
+							brakeTime=0.12
+							local forward=math.max(0,(vx*x+vz*z)/lengthSquared)
+							nextX,nextZ=x*forward,z*forward
+						else
+							-- Only brake immediately after a run, leaving idle physics alone.
+							if brakeTime<=0 then return end
+							brakeTime=math.max(0,brakeTime-dt)
+						end
+						if (vx-nextX)^2+(vz-nextZ)^2>0.25 then
+							rootPart.AssemblyLinearVelocity=Vector3.new(nextX,velocity.Y,nextZ)
+						end
+					end))
+				end, "vars", "antiglide", {Tooltip="Reduces sliding when stopping or turning at high speed on the ground."})
 
 				local dynamicSpeedSwitch = Movement.AddSwitch("Dynamic Walk Speed", function(n)
 					if walkSpeedSlider then
