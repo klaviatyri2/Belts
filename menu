@@ -116,7 +116,6 @@ local cfg = {
 		precisemarkstand = false,
 		farmshowers = true,
 		farmlobs = true,
-		lobdefault = true,
 		farmclouds = true,
 		farmballoons2 = false,
 		ignorehoneytokens = true,
@@ -4279,75 +4278,21 @@ do
 					end
 					names[keyOf(item.name)]=item
 				end
-				-- Lobs have their own rules, independent of the same tokens on the ground.
-				p.lobs={}
-				local lobNames,lobImages={},{}
-				local function lobKey(s)
-					return (s:lower():gsub("plus","+"):gsub("[^%w+]",""))
-				end
-				local function newLob(name,icon)
-					local key=lobKey(name)
-					local entry=lobNames[key]
-					if not entry then
-						local id="lob:"..key
-						entry={name=name,id=id,lob=true,base=5,named=true}
-						p.lobs[id],p.ids[id],lobNames[key]=entry,entry,entry
-						dirty=true
-					end
-					if icon and not entry.imageId then
-						entry.imageId=icon
-						dirty=true
-					end
-					if icon then lobImages[icon]=entry end
-					return entry
-				end
-				for _,item in pairs(p.items) do
-					local entry=newLob(item.name,item.imageId)
-					for image in item.searchIds:gmatch("%d%d%d%d%d%d+") do lobImages[image]=entry end
-				end
-				for _,name in ipairs({"Red Bomb","Red Bomb+","Blue Bomb","Blue Bomb+","Buzz Bomb","Buzz Bomb+",
-					"Honey Gift","Honey Gift+","Gumdrop Barrage","Beamstorm","Scratch","Tabby Love","Puppy Love",
-					"Fetch","Blue Pulse","Red Pulse",
-					"Glob","Rain Cloud","Red Bomb Sync","Blue Bomb Sync","Glitch","Map Corruption","Mind Hack",
-					"Snowglobe Shake","Reindeer Fetch","Other Lobs"}) do
-					newLob(name)
-				end
-				newLob("Impale","2319083910")
-				newLob("Festive Mark","6077288982")
-				lobNames.snowglobe=lobNames.snowglobeshake
-				lobNames.frog=lobNames.summonfrog
-				lobNames.summontornado=lobNames.tornado
-				lobNames.precision=lobNames.targetpractice
-				lobNames.fuzzbomb=lobNames.fuzzbombs
-				lobNames.linktoken=lobNames.tokenlink
-				lobNames.inspiration=lobNames.inspire
-				lobNames.bomb=lobNames.buzzbomb
-				lobNames["bomb+"]=lobNames["buzzbomb+"]
-				local function namedLob(name)
-					if type(name)~="string" then return end
-					local key=lobKey(name)
-					return lobNames[key] or lobNames[key:gsub("^lobbed",""):gsub("^lob",""):gsub("lob$",""):gsub("token$","")]
-				end
-				function p.lobType(name,image,template)
-					local id=tokenId(image)
-					local item=namedLob(name)
-					if not item and id then item=lobImages[id] end
-					if item then
-						if id and (template or not item.imageId or not lobImages[id]) then
-							lobImages[id]=item
-							if not item.imageId then newLob(item.name,id) end
-						end
-						return item
-					end
-					if template then return end
-					if id then return newLob("Icon "..id,id) end
-					return lobNames.otherlobs
-				end
-				function p.restoreLobs(previous)
+				-- One group for every airborne lob. Its artwork and ground-token rules are irrelevant.
+				local lobGroup={name="Lobs",id="lobs",named=true,base=10,searchIds="lob airborne"}
+				p.items.lobs,p.ids.lobs=lobGroup,lobGroup
+				local function restoreLobs(previous)
+					if type(previous.lobs)=="table" then return end
+					-- Preserve a custom rank from older profiles, never their per-type exclusions.
+					local strongest
 					for id,rule in pairs(previous) do
-						if type(id)~="string" or type(rule)~="table" then continue end
-						local image=id:match("^lob:icon(%d+)$")
-						if image and not p.ids[id] then newLob("Icon "..image,image) end
+						if type(id)~="string" or id:sub(1,4)~="lob:" or type(rule)~="table" or rule.enabled==false then continue end
+						local level=math.clamp(math.floor(tonumber(rule.level) or 5),1,10)
+						local score=level+(rule.wide==true and 10 or 0)
+						if (level~=5 or rule.wide==true) and (not strongest or score>strongest) then strongest=score end
+					end
+					if strongest then
+						previous.lobs={name="Lobs",level=strongest>10 and strongest-10 or strongest,wide=strongest>10}
 					end
 				end
 				-- Keep the same color keys as the quest field selector.
@@ -4410,7 +4355,6 @@ do
 				function p.enabled(id)
 					local rules=cfg.autofarm.tokenrules
 					local rule=type(rules)=="table" and rules[id]
-					if p.lobs[id] and (type(rule)~="table" or rule.enabled==nil) then return cfg.autofarm.lobdefault~=false end
 					return type(rule)~="table" or rule.enabled~=false
 				end
 				function p.allPetals()
@@ -4424,12 +4368,12 @@ do
 					for oldId,newId in pairs(formerIds) do
 						if previous[newId]==nil then previous[newId]=previous[oldId] end
 					end
-					p.restoreLobs(previous)
+					restoreLobs(previous)
 					local kept={}
 					for id,item in pairs(p.ids) do
 						local rule=previous[id]
 						if type(rule)=="table" then
-							if not item.lob and item.name=="Bear Morph" then
+							if item.name=="Bear Morph" then
 								local merged=kept[item.id] or {name=item.name,level=1,wide=false}
 								merged.level=math.max(merged.level,math.clamp(math.floor(tonumber(rule.level) or 5),1,10))
 								merged.wide=merged.wide or rule.wide==true
@@ -4453,7 +4397,7 @@ do
 				end
 			function p.baseLevel(item)
 				if not item then return 5 end
-				if item.petal or item.lob then return item.base end
+				if item.petal or item==lobGroup then return item.base end
 				if item.id=="1629547638" then return 10 end
 				if p.atlasPriority then return p.atlasPriority.autofarm[item.id] and 8 or 5 end
 				return item.base or 5
@@ -4514,9 +4458,9 @@ do
 						render()
 					end)
 				end
-				local count=label(view,"Count","",860,0,126,58,18,mid,sub,Enum.TextXAlignment.Right)
+				local count=label(view,"Count","",868,0,254,58,18,mid,sub,Enum.TextXAlignment.Right)
 				label(view,"Name","TOKEN",22,73,272,40,17,bold,sub)
-				local refreshGroup,group
+				local refreshGroup
 				label(view,"Range","PRIORITY     /     10  HIGHEST",460,73,520,40,17,bold,sub)
 				label(view,"AlwaysGet","ALWAYS GET",1046,73,225,40,17,bold,sub,center)
 				local empty=label(view,"Empty","No matching tokens",0,370,1284,75,25,mid,sub,center)
@@ -4524,7 +4468,8 @@ do
 					local level,wide=p.rule(row.item.id)
 					row.number.Text=tostring(level)
 					row.image.Visible=not row.item.petal and row.item.imageId~=nil
-					row.check.Visible=row.item.petal~=nil or row.item.lob==true
+					row.check.Visible=row.item.petal~=nil
+					row.orb.Visible=row.item==lobGroup
 					row.swatch.Visible=row.item.petal~=nil
 					if row.check.Visible then
 						local on=p.enabled(row.item.id)
@@ -4543,10 +4488,10 @@ do
 					local item=row.item
 					local config=cfg.autofarm
 					if type(config.tokenrules)~="table" then config.tokenrules={} end
-				if not (item.petal or item.lob) and not wide and level==p.baseLevel(item) then
+				if not item.petal and not wide and level==p.baseLevel(item) then
 					config.tokenrules[item.id]=nil
 				else
-					config.tokenrules[item.id]={level=level,wide=wide,enabled=(item.petal or item.lob) and p.enabled(item.id),name=item.named and item.name or nil}
+					config.tokenrules[item.id]={level=level,wide=wide,enabled=item.petal and p.enabled(item.id),name=item.named and item.name or nil}
 				end
 					paint(row,true)
 				end
@@ -4560,11 +4505,14 @@ do
 					row.box=box
 					row.image=rect(box,"PriorityIcon",20,14,51,51,nil,nil,"ImageLabel")
 					row.image.ScaleType=Enum.ScaleType.Fit
+					row.orb=rect(box,"Lob",32,26,27,27,white,14)
+					rect(row.orb,"Highlight",5,5,7,7,color_4,4)
+					row.orb.Visible=false
 					row.title=label(box,"TokenName","",89,0,344,79,22,bold,white)
 					row.title.TextTruncate=Enum.TextTruncate.AtEnd
 					row.check=action(box,"Collect",312,18,96,43,nil,13,function()
 						local item=row.item
-						if not item or not (item.petal or item.lob) then return end
+						if not item or not item.petal then return end
 						local level,wide=p.rule(item.id)
 						local on=not p.enabled(item.id)
 						edit(row,level,wide)
@@ -4621,8 +4569,7 @@ do
 				local function selectGroup(on)
 					local farm=cfg.autofarm
 					if type(farm.tokenrules)~="table" then farm.tokenrules={} end
-					if group==p.lobs then farm.lobdefault=on end
-					for id,item in pairs(group) do
+					for id,item in pairs(p.petals) do
 						local level,wide=p.rule(id)
 						farm.tokenrules[id]={level=level,wide=wide,enabled=on,name=item.name}
 					end
@@ -4662,16 +4609,7 @@ do
 				refreshGroup=function()
 					local items={}
 					local q=query.Text:lower()
-					if group==p.lobs then
-						for _,entry in pairs(group) do table.insert(items,entry) end
-						table.sort(items,function(a,b)
-							local matchA,matchB=a.name:lower()==q,b.name:lower()==q
-							if matchA~=matchB then return matchA end
-							return a.name<b.name
-						end)
-					else
-						for _,name in ipairs(ui.bloomOrder) do table.insert(items,p.petals["petal:"..name]) end
-					end
+					for _,name in ipairs(ui.bloomOrder) do table.insert(items,p.petals["petal:"..name]) end
 					local n=0
 					for _,entry in ipairs(items) do
 						if not entry.name:lower():find(q,1,true) and not (entry.imageId and entry.imageId:find(q,1,true)) then continue end
@@ -4681,19 +4619,12 @@ do
 							row=createRow(list,n,(n-1)*87,1268)
 							row.title.Size=UDim2.fromOffset(215,79)
 							row.title.TextSize=20
-							row.initials=label(row.box,"ShortName","",18,14,55,51,17,bold,sub,center)
 							detailRows[n]=row
 						end
 						row.item=entry
 						row.box.Visible=true
 						row.title.Text=entry.name
 						row.image.Image=entry.imageId and "rbxassetid://"..entry.imageId or ""
-						row.initials.Visible=entry.lob==true and not entry.imageId
-						if row.initials.Visible then
-							local letters=""
-							for word in entry.name:gmatch("%S+") do letters..=word:sub(1,1) end
-							row.initials.Text=letters..(entry.name:sub(-1)=="+" and "+" or "")
-						end
 						paint(row,false)
 					end
 					for i=n+1,#detailRows do
@@ -4704,30 +4635,23 @@ do
 					noMatch.Visible=n==0
 					dirty=false
 				end
-				local function openGroup(lobs)
-					group=lobs and p.lobs or p.petals
+				local function openPetals()
 					view.Visible,details.Visible=false,true
-					skin.heading.Text=lobs and "Priorities   /   Lobs" or "Priorities   /   Petals"
-					groupName.Text=lobs and "LOB TOKEN" or "PETAL"
-					query.PlaceholderText=lobs and "Find a lob or ID" or "Find a petal"
-					hint.Text=lobs and "Always get comes first among reachable lobs. Ground tokens keep their own priorities."
-						or "Enabled petals come first. Always get takes precedence over their numeric priority."
-					noMatch.Text=lobs and "No matching lobs" or "No matching petals"
+					skin.heading.Text="Priorities   /   Petals"
+					groupName.Text="PETAL"
+					query.PlaceholderText="Find a petal"
+					hint.Text="Enabled petals come first. Always get takes precedence over their numeric priority."
+					noMatch.Text="No matching petals"
 					list.CanvasPosition=Vector2.new(0,0)
 					query.Text=""
 					refreshGroup()
 				end
-				button(view,"OpenLobs","Lobs   ›",1000,0,132,58,function() openGroup(true) end)
-				local open=button(view,"OpenPetals","Petals   ›",1142,0,142,58,function() openGroup(false) end)
+				local open=button(view,"OpenPetals","Petals   ›",1142,0,142,58,openPetals)
 				open.Label.TextColor3=ink
 				query:GetPropertyChangedSignal("Text"):Connect(function()
 					list.CanvasPosition=Vector2.new(0,0)
 					refreshGroup()
 				end)
-				function p.openLobs()
-					skin.routes.Priorities()
-					openGroup(true)
-				end
 				p.openTokens=openTokens
 				local skip=action(view,"SkipActive",0,830,834,70,nil,nil,function()
 					cfg.autofarm.skipactive=not cfg.autofarm.skipactive
@@ -4776,7 +4700,7 @@ do
 						row.box.Visible=item~=nil
 						if item then
 							row.title.Text=item.name
-							row.image.Image="rbxassetid://"..item.imageId
+							row.image.Image=item.imageId and "rbxassetid://"..item.imageId or ""
 							paint(row,false)
 						end
 					end
@@ -5977,7 +5901,7 @@ do
 		if tabName=="Data" then
 			table.insert(fieldClones,{"Player stats session items inventory gear honey pollen tickets badges abilities target practice fire flame bombs",clone})
 		end
-		if tabName=="Priorities" then table.insert(fieldClones,{"Token priority always get skip active buffs ranking Petals Lob Tokens Catch Lobs",clone}) end
+		if tabName=="Priorities" then table.insert(fieldClones,{"Token priority always get skip active buffs ranking Petals Lobs",clone}) end
 		if tabName=="Farming" then
 			table.insert(fieldClones,{"Fast Coconut Tween Auto Combo Catcher Switch Field Coconut Combo Main Alt",clone})
 		end
@@ -8850,32 +8774,34 @@ do
 		local roots={Particles=true,Collectibles=true,Lobs=true,AbilityLobs=true}
 		local function named(obj)
 			local name=obj.Name:lower()
+			if name=="lobsparkles" then return false end
 			return (name:sub(1,3)=="lob" and name:sub(1,5)~="lobby")
 				or (name:match("lobs?$")~=nil and name~="glob" and name~="globs")
 		end
-		local function artwork(item)
-			if item:IsA("Decal") then return item.Texture end
-			if item:IsA("ImageLabel") or item:IsA("ImageButton") then return item.Image end
-			if item:IsA("SpecialMesh") then return item.TextureId end
-		end
-		local function texture(part)
-			local face=part:FindFirstChild("FrontDecal") or part:FindFirstChildWhichIsA("Decal",true)
-				or part:FindFirstChildWhichIsA("ImageLabel",true) or part:FindFirstChildWhichIsA("ImageButton",true)
-				or part:FindFirstChildWhichIsA("SpecialMesh")
-			return (face and artwork(face)) or (part:IsA("MeshPart") and part.TextureID or nil)
-		end
 		local function ball(part)
 			if not part:IsA("BasePart") or not part.Parent then return false end
+			local model=part.Parent
+			if part.Name=="LobSparkles" or model.Name=="LobSparkles" or part.Name=="Bubble"
+				or part.Name=="Gummyball" then return false end
+			-- The visible carrier is an animated, anchored Part. No icon or ability name required.
+			if part.Name=="Ball" and model==workspace.Particles and part:IsA("Part") and part.Anchored and not part.CanCollide then
+				local size=part.Size
+				local low=math.min(size.X,size.Y,size.Z)
+				local high=math.max(size.X,size.Y,size.Z)
+				-- 3.85 in the sample. The same object can be scaled by hive bonuses.
+				return low>=high*.95
+			end
+			if named(part) or named(model) or part:GetAttribute("LobType") or model:GetAttribute("LobType") then return true end
+			-- Keep the existing fallback for textured spheres. Never accept flat ground discs.
 			local size=part.Size
 			if math.min(size.X,size.Y,size.Z)<math.max(size.X,size.Y,size.Z)*.65 then return false end
-			if named(part) or named(part.Parent) or part:GetAttribute("LobType") then return true end
 			local mesh=part:FindFirstChildWhichIsA("SpecialMesh")
 			local round=part:IsA("Part") and part.Shape==Enum.PartType.Ball or part:IsA("MeshPart")
 				or mesh and mesh.MeshType==Enum.MeshType.Sphere
-			if not round or part.Name=="Bubble" or part.Name=="Gummyball" then return false end
-			local id=p.id(texture(part))
-			return id~=nil and (not part:IsA("MeshPart") or p.lobType(nil,id,true)~=nil
-				or part:FindFirstChildWhichIsA("Decal",true)~=nil)
+			if not round then return false end
+			return part:FindFirstChildWhichIsA("Decal",true)~=nil or part:FindFirstChild("FrontDecal")~=nil
+				or part:FindFirstChildWhichIsA("ImageLabel",true)~=nil or part:FindFirstChildWhichIsA("ImageButton",true)~=nil
+				or (mesh and p.id(mesh.TextureId)~=nil) or false
 		end
 		p.isLob=ball
 		local function inspect(part)
@@ -8889,26 +8815,27 @@ do
 				tracked.lobs[part]=nil
 				return
 			end
-			local name=attr("Ability") or attr("AbilityName") or attr("AbilityType") or attr("TokenType") or attr("LobType")
-			local icon=attr("Icon") or texture(part)
-			local item=p.lobType(name or part.Name,nil,true) or p.lobType(model.Name,nil,true)
-			if item then item=p.lobType(item.name,icon) else item=p.lobType(nil,icon) end
 			local rec=tracked.lobs[part]
 			if not rec then
-				rec={last=part.Position,time=os.clock()}
+				local now=os.clock()
+				rec={last=part.Position,time=now}
 				tracked.lobs[part]=rec
 			end
-			rec.item=item
-			rec.checkIcon=not p.id(icon) and os.clock()+.1 or nil
 			local goal=attr("GoalPos") or attr("LandingPosition") or attr("TargetPosition")
-			if typeof(goal)=="Vector3" then rec.destination=goal end
+			if typeof(goal)=="Vector3" and goal~=rec.spent then
+				rec.destination=goal
+				if not rec.goal and not rec.moved then
+					rec.goal,rec.untilTime=goal,os.clock()+1
+					rec.provisional=true
+				end
+			end
 			tracked.tokens[part],tracked.tokenlink[part]=nil,nil
 		end
 		local function added(obj)
 			if not tracked or not cfg or not cfg.autofarm.farmlobs then return end
 			if obj:IsA("BasePart") then
 				inspect(obj)
-			elseif artwork(obj) then
+			elseif obj:IsA("Decal") or obj:IsA("ImageLabel") or obj:IsA("ImageButton") or obj:IsA("SpecialMesh") then
 				local part=obj:FindFirstAncestorWhichIsA("BasePart")
 				if part then inspect(part) end
 			end
@@ -8930,32 +8857,51 @@ do
 		local function sample(rec,point,now,floorY)
 			local dt=now-rec.time
 			if dt<.035 then return end
+			if point==rec.last then
+				if dt>.2 then rec.goal,rec.untilTime,rec.velocity,rec.gravity=nil,nil,nil,nil end
+				return
+			end
 			local velocity=(point-rec.last)/dt
 			rec.last,rec.time=point,now
 			local old,interval=rec.velocity,rec.interval
 			rec.velocity,rec.interval=velocity,dt
-			rec.goal,rec.untilTime=nil,nil
-			if not old or dt>.25 or interval>.25 then
-				rec.gravity=nil
-				if dt>.25 then rec.velocity=nil end
+			if dt>.35 then
+				rec.velocity,rec.gravity,rec.goal,rec.untilTime=nil,nil,nil,nil
 				return
 			end
-			if velocity.Y>0 and old.Y<0 then rec.gravity,rec.destination=nil,nil return end
-			if math.abs(velocity.Y)<.01 and math.abs(old.Y)<.01 then rec.gravity=nil return end
-			local g=2*(old.Y-velocity.Y)/(dt+interval)
+			if old and velocity.Y>0 and old.Y<0 then
+				rec.spent,rec.destination=rec.destination,nil
+				rec.gravity,rec.goal,rec.untilTime,rec.provisional=nil,nil,nil,nil
+				return
+			end
+			if not rec.moved or math.abs(velocity.Y)>.05 then rec.moved=now end
+			if now-rec.moved>.24 then
+				rec.goal,rec.untilTime,rec.gravity=nil,nil,nil
+				return
+			end
+			local height=point.Y-floorY
+			local g=old and 2*(old.Y-velocity.Y)/(dt+interval) or 0
 			if g>0 then rec.gravity=rec.gravity and .65*rec.gravity+.35*g or g end
 			g=rec.gravity or 0
 			local vy=velocity.Y-g*dt*.5
-			local height=point.Y-floorY
-			if height<=0 and vy<=0 then return end
+			if height<=0 and vy<=0 then
+				rec.goal,rec.untilTime=nil,nil
+				return
+			end
 			local t
 			if g>.01 then
 				t=(vy+math.sqrt(math.max(0,vy*vy+2*g*height)))/g
-			elseif vy<0 then
+			elseif vy<-.05 then
 				t=-height/vy
 			end
-			if not t or t<=0 or t>4 then return end
-			rec.untilTime=now+t
+			if not t or t<=0 or t>4 then
+				-- Start moving to a supplied destination even during the first rising sample.
+				if rec.destination then
+					rec.goal,rec.untilTime,rec.provisional=rec.destination,now+1,true
+				elseif rec.untilTime and now>=rec.untilTime then rec.goal=nil end
+				return
+			end
+			rec.untilTime,rec.provisional=now+t,nil
 			rec.goal=rec.destination or Vector3.new(point.X+velocity.X*t,floorY,point.Z+velocity.Z*t)
 		end
 		p.sampleLob=sample
@@ -8973,7 +8919,6 @@ do
 				elseif part.Transparency>=1 then
 					rec.goal=nil
 				else
-					if rec.checkIcon and now>=rec.checkIcon then inspect(part) end
 					sample(rec,part.Position,now,ground+part.Size.Y*.5)
 				end
 			end
@@ -8990,18 +8935,6 @@ do
 				return
 			end
 			if connections:Get("LobMotion") then return end
-			-- Use named token artwork when the game exposes a matching template.
-			for _,name in ipairs({"Collectibles","AbilityTokens"}) do
-				local folder=ReplicatedStorage:FindFirstChild(name)
-				if not folder then continue end
-				for _,obj in ipairs(folder:GetDescendants()) do
-					local id=artwork(obj)
-					if id then
-						p.lobType(obj.Name,id,true)
-						p.lobType(obj.Parent.Name,id,true)
-					end
-				end
-			end
 			for name in pairs(roots) do
 				local folder=workspace:FindFirstChild(name)
 				if folder then bind(folder) end
@@ -51267,31 +51200,27 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		-- Run to the projected landing point. Contact occurs on descent, before
 		-- the ball touches the ground. Leave jump and movement speed untouched.
 		local function bestLob(ctx,now)
-			if not cfg.autofarm.farmlobs or ctx.loot or ctx.nowait then return end
+			if not cfg.autofarm.farmlobs or ctx.loot or ctx.nowait or not tracked.lobs then return end
 			local root=HumanoidRootPart.Position
-			local best,rank,deadline,dist
+			local best,deadline,dist
 			for part,rec in pairs(tracked.lobs) do
 				local goal=rec.goal
-				if not goal or not part.Parent or rec.untilTime<=now or now-rec.time>.2 then continue end
-				if not p.enabled(rec.item.id) then continue end
+				if not goal or not part.Parent or part.Transparency>=1 or not rec.untilTime or rec.untilTime<=now or now-rec.time>.2 then continue end
 				local target=Vector3.new(goal.X,Position.Y,goal.Z)
 				if v68(target)~=u66 then continue end
 				if ctx.xflame and ctx.range then
 					if (target.X-ctx.origin.X)^2+(target.Z-ctx.origin.Z)^2>ctx.range^2 then continue end
 				end
 				local d=(goal.X-root.X)^2+(goal.Z-root.Z)^2
-				if d>(Humanoid.WalkSpeed*(rec.untilTime-now)+part.Size.X*.5+1)^2 then continue end
+				if not rec.provisional and d>(Humanoid.WalkSpeed*(rec.untilTime-now+.08)+part.Size.X*.5+1)^2 then continue end
 				if ctx.avoid and v123(Vector3.new(goal.X,root.Y,goal.Z),ctx.avoid) then continue end
-				local level,always=p.rule(rec.item.id)
-				local score=level+(always and 10 or 0)
-				if not best or score>rank or score==rank and
-					(rec.untilTime<deadline or rec.untilTime==deadline and d<dist) then
-					best,rank,deadline,dist=rec,score,rec.untilTime,d
+				if not best or rec.untilTime<deadline or rec.untilTime==deadline and d<dist then
+					best,deadline,dist=rec,rec.untilTime,d
 				end
 			end
 			return best
 		end
-		t1:Add("lobs",function(ctx)
+		local function catchLobs(ctx)
 			local rec=bestLob(ctx,os.clock())
 			if not rec then return end
 			while rec and not ctx.cancelled and not ctx.cancelled2 do
@@ -51309,7 +51238,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 			if Humanoid.Parent then Humanoid:Move(Vector3.zero,false) end
 			return true
-		end,true,"lobs",{"loot","nowait"})
+		end
+		t1:Add("lobs",catchLobs,true,"lobs",{"loot","nowait"})
 
 		local t198 = {
 			inspire = "Inspire",
@@ -53623,7 +53553,10 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				end
 			end
 			if not t1.task2 then return end
-			if t1.priority.lobs<t1.task2.priority and bestLob(context,now) then
+			local slot=context.lobSlot
+			if slot and (t1.priority[slot]<t1.task2.priority or
+				slot==t1.task2.name and context.tokenRank and context.lobScore>=context.tokenRank)
+				and bestLob(context,now) then
 				context.cancelled2=true
 				return
 			end
@@ -53640,12 +53573,21 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 		local function runChoice(v)
 			local buckets=not context.ignoreprio and t18.ranked[v.name]
-			if not buckets then return pcall(v.fn,context) end
+			local merge=context.lobSlot==v.name and v.name~="lobs"
+			if not merge and not buckets then return pcall(v.fn,context) end
 			local original=t18.field[u66]
+			local base=v.name=="prioritytoken" and 8 or 5
 			for score=20,1,-1 do
-				if not buckets[score] then continue end
-				t18.field[u66]=buckets[score]
+				if merge and score==context.lobScore then
+					local ok,caught=pcall(catchLobs,context)
+					if not ok or caught then return ok,caught end
+				end
+				local bucket=buckets and buckets[score] or not buckets and score==base and original
+				if not bucket then continue end
+				t18.field[u66]=bucket
+				context.tokenRank=score
 				local ok,result=pcall(v.fn,context)
+				context.tokenRank=nil
 				t18.field[u66]=original
 				if not ok or result then return ok,result end
 			end
@@ -53677,12 +53619,18 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			t1.context=context
 			local f,now=cfg.autofarm,os.clock()
 			optionsFor(f)
+			-- A single rule places lobs among the existing Atlas tasks. Petals keep their own slot.
+			if f.farmlobs and not (opts.loot or opts.nowait) then
+				local level,always=p.rule("lobs")
+				context.lobScore=level
+				context.lobSlot=(always or level==10 or opts.ignoreprio) and "lobs" or level>5 and "prioritytoken" or "token"
+			end
 			local zone=objects(now,f)
 			if f.autoxflame then t18.xflame,t18.scorching=p.counters() end
 			local precise=next(t18.precise)~=nil
 			local dupes=f.farmdupedtokens or opts.dupedtokensquest
 			t1.tasks={
-				lobs=f.farmlobs and next(tracked.lobs)~=nil,
+				lobs=context.lobSlot=="lobs" and next(tracked.lobs)~=nil,
 				combococonut=f.farmcombococonuts or opts.combo,petals=next(zone.petal)~=nil,
 				xflame=f.autoxflame and p.xUntil and p.xUntil>now and p.xUntil,xflamelineup=f.autoxflame,
 				precise=precise,showers=f.farmshowers and next(t18.shower)~=nil,
@@ -66927,7 +66875,6 @@ do
 
 				farmFolder.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
 				farmFolder.AddSwitch("Catch Lobs", ui.priorities.watchLobs, "autofarm", "farmlobs")
-				farmFolder.AddButton("Choose Lob Tokens",ui.priorities.openLobs,190)
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				farmFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
 				farmFolder.AddSwitch("Farm Combo Coconuts", function(on)
