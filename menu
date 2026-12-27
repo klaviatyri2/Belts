@@ -1763,16 +1763,16 @@ do
 	_G.atlas = ScreenGui
 	local fieldClones = {}
 	-- Shared surfaces and ink for the menu and controls created after startup.
-	local color_ = Color3.fromRGB(21,23,27)
-	local color_2 = Color3.fromRGB(31,34,40)
-	local color_3 = Color3.fromRGB(40,44,51)
-	local color_4 = Color3.fromRGB(48,53,62)
-	local color_5 = Color3.fromRGB(72,81,94)
+	local color_ = Color3.fromRGB(29,32,37)
+	local color_2 = Color3.fromRGB(39,43,50)
+	local color_3 = Color3.fromRGB(49,54,62)
+	local color_4 = Color3.fromRGB(58,64,74)
+	local color_5 = Color3.fromRGB(82,92,106)
 	local skin = {
-		ice=Color3.fromRGB(45,68,93), accent=Color3.fromRGB(168,222,247),
+		ice=Color3.fromRGB(54,80,107), accent=Color3.fromRGB(168,222,247),
 		white=Color3.fromRGB(242,246,251), sub=Color3.fromRGB(185,197,212),
-		line=Color3.fromRGB(65,73,86), off=Color3.fromRGB(188,200,215),
-		title=Color3.fromRGB(37,73,119), titleHeight=50,
+		line=Color3.fromRGB(76,85,99), off=Color3.fromRGB(188,200,215),
+		title=Color3.fromRGB(51,94,146), titleHeight=50,
 		width=1500,height=818,minimized=false,
 	}
 	-- The settings and quest field list share the same 13 entries.
@@ -3637,7 +3637,7 @@ do
 					t.live.TextScaled=true
 					make("UITextSizeConstraint",t.live,{MinTextSize=15,MaxTextSize=42})
 					t.legend=rect(head,name.."Dot",x,31,11,11,color,honey and 6 or 2)
-					label(head,name.."Caption",name.." / sec  ·  5s",x+22,18,259,36,20,mid,sub)
+					label(head,name.."Caption",name.." / sec  ·  5s",x+22,18,259,36,20,mid,honey and sub or color)
 					t.peak=label(head,honey and "PeakRate" or "PollenPeak","",x,100,270,28,18,mid,sub)
 					t.latest=rect(chart,honey and "Latest" or "PollenLatest",0,0,10,10,color,honey and 5 or 2)
 					t.latest.AnchorPoint,t.latest.ZIndex,t.latest.Visible=Vector2.new(0.5,0.5),4,false
@@ -3645,7 +3645,7 @@ do
 					return t
 				end
 				local honey=series("Honey",32,rgb(255,209,111))
-				local pollen=series("Pollen",646,rgb(139,216,243))
+				local pollen=series("Pollen",646,rgb(85,222,147))
 				local both={honey,pollen}
 				local function bind(t,source)
 					local key="Belts"..t.name.."History"
