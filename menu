@@ -9714,7 +9714,7 @@ do
 			local point = data.P
 			local entry = tracked.flames[point]
 			if not entry then
-				entry = {Name = true, Position = point}
+			entry = {Name = true, Position = point, born = now}
 				tracked.flames[point] = entry
 			end
 			entry.lit = now
@@ -9795,7 +9795,7 @@ do
 			local function add(part, existing)
 				if not part:IsA("BasePart") then return end
 				local now = os.clock()
-				local entry = {lit = not existing and now or nil}
+			local entry = {lit = not existing and now or nil, born = not existing and now or nil}
 				tracked.flames[part] = entry
 				-- Start the visual timer on arrival, even while the cast is settling.
 				flameTracker.read(part, entry, now)
@@ -49345,7 +49345,10 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 							elseif change.Action=="Use" or change.Action=="Remove" then
 								observed[name]=nil
 								if name=="X-Flame" and change.Action=="Use" and cfg.autofarm.autoxflame then
-									p.xUntil=os.clock()+12
+						p.xUntil=os.clock()+12
+						p.xHold=nil
+						local root=localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+						p.xOrigin=root and root.Position
 								end
 							end
 						end
@@ -49362,7 +49365,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				else
 					connections:Cancel("BeltsPassiveProgress")
 					table.clear(observed)
-					p.xUntil=nil
+			p.xUntil,p.xHold,p.xOrigin=nil,nil,nil
 				end
 			end
 		end
@@ -50420,6 +50423,64 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
 		local refreshOverlap, t22
+		-- Finish the current Scorching cast before accepting another movement target.
+		local function holdCast(ctx)
+			local now=os.clock()
+			local deadline=p.xUntil
+			if not deadline or deadline<=now or not cfg.autofarm.autoxflame or not cfg.face
+				or not cfg.face.fires or not cfg.face.refresh or ctx.loot or ctx.nowait then return end
+			if not p.scorchActive() and not u61(BuffTile.GetBuffInfo,"Scorching Star Aura") then
+				p.xHold=nil
+				return
+			end
+			local hold=p.xHold
+			if not hold or hold.deadline~=deadline then
+				hold={deadline=deadline,field=u66,first=deadline-12,original={},origin=p.xOrigin or HumanoidRootPart.Position}
+				p.xHold=hold
+			end
+			if hold.field~=u66 then p.xUntil,p.xHold=nil,nil return end
+			local sx,sz,n=0,0,0
+			local pending=false
+			local earliest=now+3
+			hold.aim,hold.updated=nil,now
+			for pt,row in pairs(t18.flame) do
+				if row.Field~=u66 or row.Dark then continue end
+				local original=hold.original[pt]
+				if not original and row.born and row.born>=hold.first-.25 and row.born<=hold.first+1
+					and (pt.X-hold.origin.X)^2+(pt.Z-hold.origin.Z)^2<=900 then
+					original=row.End
+					hold.original[pt]=original
+				end
+				if original then
+					if row.End<=original+.25 then
+						pending=true
+						local here=HumanoidRootPart.Position
+						local d=(pt.X-here.X)^2+(pt.Z-here.Z)^2
+						if row.End<earliest and d>.25 and d<900 then
+							earliest,hold.aim=row.End,row
+						end
+					end
+					sx,sz,n=sx+pt.X,sz+pt.Z,n+1
+				end
+			end
+			if n>0 and (not hold.center or now-hold.first<=1.2) then
+				hold.center=Vector3.new(sx/n,Position.Y,sz/n)
+			end
+			if pending then hold.last=now end
+			if not pending and now-hold.first>1.2 and (n>0 or now-(hold.last or hold.first)>.35) then
+				p.xHold,p.xUntil=nil,nil
+				t1.tasks.xflame=nil
+				return
+			end
+			local target=hold.center
+			if target and ctx.avoid and v123(target,ctx.avoid) then return end
+			local here=HumanoidRootPart.Position
+			local dx,dz=target and target.X-here.X or 0,target and target.Z-here.Z or 0
+			local distance=math.sqrt(dx*dx+dz*dz)
+			Humanoid:Move(distance>1.5 and Vector3.new(dx/distance,0,dz/distance) or Vector3.zero,false)
+			return true
+		end
+		t1:Add("xrefresh",holdCast,true,"xflame",{"loot","nowait"})
 		-- A complete Target Practice refresh takes precedence over every field pickup.
 		local function needsPrecision()
 			local started,stacks=u61(BuffTile.GetBuffInfo,"Precision")
@@ -53532,7 +53593,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				local obj,left,dark=flameTracker.read(k,entry,now)
 				if obj then
 					t18.flame[obj.Position]={Position=obj.Position,Field=entry.Field and entry.Field.Name or v68(obj.Position),
-						Active=true,End=now+left,Dark=dark}
+					Active=true,End=now+left,Dark=dark,born=entry.born}
 				end
 			end
 			local function falling(src,dest,dur)
@@ -53654,7 +53715,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					end
 				end
 			end
-			if p.xUntil and p.xUntil>now and not t1.tasks.xflame and t1.priority.xflame<t1.task2.priority then
+			if p.xUntil and p.xUntil>now and p.xUntil~=t1.tasks.xflame
+				and (t1.priority.xflame<t1.task2.priority or cfg.face and cfg.face.refresh and cfg.face.fires
+					and (p.scorchActive() or u61(BuffTile.GetBuffInfo,"Scorching Star Aura"))) then
 				context.cancelled2=true
 			end
 		end
@@ -54554,7 +54617,12 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 								if cfg.face.fires then
 									local refresh = cfg.face.refresh
 									if not refresh or (state.fieldFarming and not state.fasttween and field == currentField) then
-										faceTarget, state.stopdig = flameTracker.face(field, getRootPart().Position, faceTarget, refresh)
+							local hold=refresh and ui.priorities.xHold
+							if hold and hold.aim and hold.deadline>os.clock() and os.clock()-hold.updated<.25 and hold.field==currentFieldName then
+								faceTarget,state.stopdig={v=hold.aim},nil
+							else
+								faceTarget, state.stopdig = flameTracker.face(field, getRootPart().Position, faceTarget, refresh)
+							end
 									end
 								end
 
