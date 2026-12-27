@@ -9300,6 +9300,13 @@ do
 		elseif L == "Crosshair" and (cfg.autofarm.autoxflame or cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise) then
 			tracked.precise[n] = true
 			tracked.spawned[n]=os.clock()
+				local batch=tracked.crosshairBatch
+				if not batch or batch.count>=3 or tracked.spawned[n]-batch.start>.2 then
+					batch={start=tracked.spawned[n],count=0}
+					tracked.crosshairBatch=batch
+				end
+				batch.count+=1
+				tracked.precisegroup[n]=batch
 		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
 			tracked.fuzzbombs[n] = true
 		elseif L == "Guiding Star" and cfg.autofarm.autoguidingstar then
@@ -9366,6 +9373,7 @@ do
 			tracked.bubbles[n] = nil
 		elseif H == "Crosshair" then
 			tracked.precise[n] = nil
+				tracked.precisegroup[n]=nil
 		elseif H == "DustBunnyInstance" then
 			tracked.fuzzbombs[n] = nil
 		elseif H == "Guiding Star" then
@@ -50412,6 +50420,70 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
 		local refreshOverlap, t22
+		-- A complete Target Practice refresh takes precedence over every field pickup.
+		local function needsPrecision()
+			local started,stacks=u61(BuffTile.GetBuffInfo,"Precision")
+			local sample=p.snapshot()
+			local left=p.tokenTimer(sample,"8173559749")
+			if not left and tonumber(started) then left=60-(os.time()-tonumber(started)) end
+			return (tonumber(stacks) or sample.precisionStacks or 0)<10 or (left~=nil and left<=15)
+		end
+		local function refreshRoute(ctx,now)
+			local groups={}
+			for obj,row in pairs(t18.precise) do
+				if row.Field~=u66 or row.End<=now then continue end
+				local id=tracked.precisegroup[obj] or t18.precisegroup[obj]
+				local g=groups[id] or {}
+				groups[id]=g
+				table.insert(g,obj)
+			end
+			local best,bestCount,bestTime
+			local speed=math.max(Humanoid.WalkSpeed,1)
+			for _,group in pairs(groups) do
+				if #group~=3 then continue end
+				local todo={}
+				for _,obj in ipairs(group) do
+					local row=t18.precise[obj]
+					if not row.Touched and not t18.collected[obj] then table.insert(todo,obj) end
+				end
+				if #todo==0 then continue end
+				-- At most six permutations. Finish a started set before opening another.
+				local route={}
+				local function visit(pos,elapsed)
+					if #route==#todo then
+						if not best or #route<bestCount or #route==bestCount and elapsed<bestTime then
+							best,bestCount,bestTime=table.clone(route),#route,elapsed
+						end
+						return
+					end
+					for _,obj in ipairs(todo) do
+						if table.find(route,obj) then continue end
+						local row=t18.precise[obj]
+						local pt=row.Position
+						if ctx.avoid and v123(pt,ctx.avoid) then continue end
+						local eta=elapsed+math.sqrt((pt.X-pos.X)^2+(pt.Z-pos.Z)^2)/speed
+						if now+eta>=row.End then continue end
+						table.insert(route,obj)
+						visit(pt,eta)
+						table.remove(route)
+					end
+				end
+				visit(HumanoidRootPart.Position,0)
+			end
+			return best
+		end
+		t1:Add("precisionrefresh",function(ctx)
+			if not ctx.refreshPrecision then return end
+			local route=refreshRoute(ctx,os.clock())
+			if not route then return end
+			for _,obj in ipairs(route) do
+				local row=t18.precise[obj]
+				if not row or ctx.cancelled or ctx.cancelled2 or row.End<=os.clock() then break end
+				if row.Touched then continue end
+				if u135(nil,ctx,row.Position,3,t18.precise,obj,nil,t18.collected) then break end
+			end
+			return true
+		end,true,"precise",{"loot","nowait"})
 		t1:Add("petals", function(p476)
 			if not (t12.autofarm.petals or not not t12.autoquest.enabled and t30.tasks.petals) then
 				return
@@ -50837,9 +50909,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end, true, "precise", { "loot" })
 		t1:Add("precisemaintain", function(p470)
 			if p470.precise then
-				local precision, v2978 = u61(BuffTile.GetBuffInfo, "Precision")
-
-				if not v2978 or v2978 < 10 or os.time() - precision > 40 then
+				if p470.refreshPrecision then
 					local v2979
 
 					for _, v in ipairs(t1.fallback) do
@@ -53553,6 +53623,14 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				end
 			end
 			if not t1.task2 then return end
+			if context.checkPrecision and not context.refreshPrecision and next(t18.precise)
+				and now>=context.checkPrecision then
+				context.checkPrecision=now+.2
+				if needsPrecision() and refreshRoute(context,now) then
+					context.cancelled2=true
+					return
+				end
+			end
 			local slot=context.lobSlot
 			if slot and (t1.priority[slot]<t1.task2.priority or
 				slot==t1.task2.name and context.tokenRank and context.lobScore>=context.tokenRank)
@@ -53561,6 +53639,15 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				return
 			end
 			for list,active in pairs(sources) do
+				if context.checkPrecision and (list==tracked.precise2 or list==tracked.precise)
+					and t1.task2.priority<=active.priority and t1.task2.name~="precisionrefresh" then
+					for key in pairs(list) do
+						if not active.seen[key] then
+							if needsPrecision() then context.cancelled2=true return end
+							active.seen[key]=true
+						end
+					end
+				end
 				if active.priority<t1.task2.priority and not (active.skipOnAvoid and context.avoid) then
 					for key in pairs(list) do
 						if not active.seen[key] then context.cancelled2=true return end
@@ -53628,6 +53715,10 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			local zone=objects(now,f)
 			if f.autoxflame then t18.xflame,t18.scorching=p.counters() end
 			local precise=next(t18.precise)~=nil
+			if (f.farmprecise or f.farmprecisemark) and not (opts.loot or opts.nowait) then
+				context.refreshPrecision=precise and needsPrecision()
+				context.checkPrecision=now+.2
+			end
 			local dupes=f.farmdupedtokens or opts.dupedtokensquest
 			t1.tasks={
 				lobs=context.lobSlot=="lobs" and next(tracked.lobs)~=nil,
@@ -53651,8 +53742,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			if f.farmblooms or f.farmpetals or opts.petals then watch(tracked.petals,"petals") end
 			if f.farmcombococonuts then watch(tracked.combococonuts,"combococonut") end
 			if f.farmprecise or f.farmprecisemark or cfg.convert.standInPrecise then
-				watch(tracked.precise2,"preciseavoid")
-				watch(tracked.precise,"preciseavoid")
+				local taskName=context.refreshPrecision and "precisionrefresh" or "preciseavoid"
+				watch(tracked.precise2,taskName)
+				watch(tracked.precise,taskName)
 			end
 			if f.farmshowers then watch(tracked.showers,"showers") end
 			if f.farmcoconuts or cfg.convert.coconut then watch(tracked.coconuts,"coconuts") end
