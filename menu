@@ -49661,6 +49661,29 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				if not name and not cfg.autofarm.skipactive then return end
 				return read(ctx,name,id)
 			end
+			-- These rules do not depend on Skip active buffs. Only the link has a cooldown.
+			local linkReadyAt=0
+			function p.pickupId(obj,link)
+				if link then return "1629547638" end
+				if obj.Name==true then return p.id(obj.Icon) end
+				local decal=obj:FindFirstChild("FrontDecal")
+				return decal and p.id(decal.Texture)
+			end
+			function p.isSingleBuff(id)
+				return id=="253828517" or id=="1472256444"
+			end
+			function p.pickupBlocked(id,sample)
+				if id=="1629547638" then return os.clock()<linkReadyAt end
+				if not p.isSingleBuff(id) then return false end
+				local graph=buffs.Graph
+				if id=="253828517" and graph and graph.melody then return true end
+				if id=="1472256444" and (buffs.BabyLove or graph and graph.babylove) then return true end
+				local _,active=p.tokenTimer(sample or p.snapshot(),id)
+				return active==true
+			end
+			function p.notePickup(id)
+				if id=="1629547638" then linkReadyAt=os.clock()+3 end
+			end
 			local observed={}
 			function p.scorchActive()
 				return buffs["Scorching Star Aura"]~=nil
@@ -49801,6 +49824,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				if k.Name==true and k.End and k.End-os.clock()-.5<distanceTo(point,true)/math.max(.01,getHumanoid().WalkSpeed) then return end
 				if best and best.score>score then return end
 				local left,_,fraction=p.tokenTimer(opts.sample,id)
+					if p.pickupBlocked(id,opts.sample) then return end
 				if farm.skipactive and left and left>=5 then return end
 				local remaining=fraction or math.huge
 				local d=p.farmDistance(opts,point)
@@ -51549,6 +51573,18 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		 end
 		 if best then
 		  ctx.activeRank=mode=="active" and rank or nil
+			local id=zone.effects[best]
+			if id then
+				if p.pickupBlocked(id) then return end
+				ctx.pickupId=id
+				local reached=farmParticle(ctx,pos,4,list,best,true)
+				ctx.pickupId=nil
+				if reached or (not ctx.cancelled and not ctx.cancelled2 and not list[best]
+					and distance2d(pos,HumanoidRootPart.Position)<16 and (type(best)~="table" or not best.End or os.clock()<best.End)) then
+					p.notePickup(id)
+				end
+				return true
+			end
 		  return u135(true,ctx,pos,4,list,best,true)
 		 end
 		end
@@ -51895,16 +51931,10 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		p.atlasPriority=t19
 		p.consumed=consumed
 		local function tokenZone()
-			return {token={},tokenlink={},priotoken={},priotokenloot={},bufftoken={},activebuff={},precisiontoken={},treattoken={},petal={}}
+			return {effects={},token={},tokenlink={},priotoken={},priotokenloot={},bufftoken={},activebuff={},precisiontoken={},treattoken={},petal={}}
 		end
 		local function tokenRank(obj,link)
-		 local id
-		 if link then id="1629547638"
-		 elseif obj.Name==true then id=p.id(obj.Icon)
-		 else
-		  local decal=obj:FindFirstChild("FrontDecal")
-		  id=decal and p.id(decal.Texture)
-		 end
+			local id=p.pickupId(obj,link)
 		 local item=p.ids[id]
 		 return item and p.tokenRank[item.id],id,item
 		end
@@ -51923,10 +51953,13 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					local rank,id,item=tokenRank(obj,link)
 					if not id then continue end
 					if (id=="1472135114" or id=="2028574353") and not f.farmHoneyTokens and not context.loot2 then continue end
-					if sample and item then
+					if p.isSingleBuff(id) and not sample then sample=p.snapshot() end
+					if p.pickupBlocked(id,sample) then continue end
+					if f.skipactive and item then
 						local left=p.tokenTimer(sample,id)
 						if left and left>=5 then continue end
 					end
+					if id=="1629547638" or p.isSingleBuff(id) then zone.effects[obj]=id end
 					if rank and not context.ignoreprio then
 						t18.order[obj]=rank
 						bind(zone.tokenlink,obj,obj.Position,list,obj,obj)
@@ -52104,6 +52137,11 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				end
 			end
 			if not t1.task2 then return end
+			if context.pickupId and p.pickupBlocked(context.pickupId) then
+				context.cancelled2=true
+				Humanoid:Move(Vector3.zero,false)
+				return
+			end
 			if context.orderVersion~=p.version then context.cancelled2=true return end
 			-- A tracked star can enter its tween window during a lower-ranked action.
 			if context.fastShowerAt and now>=context.fastShowerAt and cfg.autofarm.farmshowers
@@ -52124,7 +52162,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			  if tokens then
 			   if not key.Position or fieldOf(key,key.Position)~=u66 then continue end
 						local rank,id,item=tokenRank(key,list==tracked.tokenlink)
-						if not id then continue end
+						if not id or p.pickupBlocked(id) then continue end
 						local priority=t1.priority.token
 						if rank and not context.ignoreprio then
 							priority=t1.priority.tokenlink
@@ -52822,6 +52860,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 
 		local function collectToken(token,run,options)
+			local pickupId=ui.priorities.pickupId(token,tracked.tokenlink[token])
+			if ui.priorities.pickupBlocked(pickupId) then return end
 			if run then
 				if farmState.alt~=run or not farmState:altContains(run,token.Position) then return end
 				run.walk=token.Position
@@ -52834,7 +52874,14 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			while true do
 				RunService.Heartbeat:Wait()
 				if not tracked or not state or state.stop or (run and farmState.alt~=run) then return end
-				if not tracked.tokenlink[token] and not tracked.tokens[token] then return true end
+				if not tracked.tokenlink[token] and not tracked.tokens[token] then
+					if pickupId=="1629547638" and distanceTo(token.Position,true)<4 then ui.priorities.notePickup(pickupId) end
+					return true
+				end
+				if ui.priorities.pickupBlocked(pickupId) then
+					getHumanoid():MoveTo(getRootPart().Position)
+					return true
+				end
 				if ui.priorities.interrupted(options,"Token",token) then getHumanoid():MoveTo(getRootPart().Position) return true end
 				if distanceTo(token.Position,true)<4 then break end
 				if os.clock()>deadline then return end
@@ -52843,6 +52890,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					refresh=os.clock()+4
 				end
 			end
+			ui.priorities.notePickup(pickupId)
 			tracked.tokenlink[token] = nil
 			tracked.tokens[token] = nil
 			return true
