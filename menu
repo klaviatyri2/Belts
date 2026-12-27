@@ -1763,16 +1763,16 @@ do
 	_G.atlas = ScreenGui
 	local fieldClones = {}
 	-- Shared surfaces and ink for the menu and controls created after startup.
-	local color_ = Color3.fromRGB(29,32,37)
-	local color_2 = Color3.fromRGB(39,43,50)
-	local color_3 = Color3.fromRGB(49,54,62)
-	local color_4 = Color3.fromRGB(58,64,74)
-	local color_5 = Color3.fromRGB(82,92,106)
+	local color_ = Color3.fromRGB(48,52,60)
+	local color_2 = Color3.fromRGB(57,62,72)
+	local color_3 = Color3.fromRGB(67,73,84)
+	local color_4 = Color3.fromRGB(74,82,94)
+	local color_5 = Color3.fromRGB(95,106,122)
 	local skin = {
-		ice=Color3.fromRGB(54,80,107), accent=Color3.fromRGB(168,222,247),
-		white=Color3.fromRGB(242,246,251), sub=Color3.fromRGB(185,197,212),
-		line=Color3.fromRGB(76,85,99), off=Color3.fromRGB(188,200,215),
-		title=Color3.fromRGB(51,94,146), titleHeight=50,
+		ice=Color3.fromRGB(62,90,120), accent=Color3.fromRGB(168,222,247),
+		white=Color3.fromRGB(242,246,251), sub=Color3.fromRGB(213,223,236),
+		line=Color3.fromRGB(97,107,124), off=Color3.fromRGB(188,200,215),
+		title=Color3.fromRGB(65,120,176), titleHeight=50,
 		width=1500,height=818,minimized=false,
 	}
 	-- The settings and quest field list share the same 13 entries.
@@ -3637,15 +3637,15 @@ do
 					t.live.TextScaled=true
 					make("UITextSizeConstraint",t.live,{MinTextSize=15,MaxTextSize=42})
 					t.legend=rect(head,name.."Dot",x,31,11,11,color,honey and 6 or 2)
-					label(head,name.."Caption",name.." / sec  ·  5s",x+22,18,259,36,20,mid,honey and sub or color)
-					t.peak=label(head,honey and "PeakRate" or "PollenPeak","",x,100,270,28,18,mid,sub)
+					t.caption=label(head,name.."Caption",name.." / sec  ·  5s",x+22,18,259,36,20,mid,honey and sub or color)
+					t.peak=label(head,honey and "PeakRate" or "PollenPeak","",x,100,270,28,18,mid,honey and sub or color)
 					t.latest=rect(chart,honey and "Latest" or "PollenLatest",0,0,10,10,color,honey and 5 or 2)
 					t.latest.AnchorPoint,t.latest.ZIndex,t.latest.Visible=Vector2.new(0.5,0.5),4,false
 					glyphStroke(t.latest,color,4,.79)
 					return t
 				end
 				local honey=series("Honey",32,rgb(255,209,111))
-				local pollen=series("Pollen",646,rgb(85,222,147))
+				local pollen=series("Pollen",646,rgb(65,245,115))
 				local both={honey,pollen}
 				local function bind(t,source)
 					local key="Belts"..t.name.."History"
@@ -3823,10 +3823,8 @@ do
 									if alpha>0 then
 										local prev=buffer.readu32(pixels,i)
 										local opacity=math.floor(prev/16777216)
-										if alpha>=opacity then
-											local color=t.rgb
-											if t==pollen and math.abs(values[x]-honey.y[x])<1 and x%24<12 then color=honey.rgb end
-											buffer.writeu32(pixels,i,color+alpha*16777216)
+										if alpha>=opacity or t==pollen and alpha>=200 then
+											buffer.writeu32(pixels,i,t.rgb+alpha*16777216)
 										end
 									end
 									i=i+tileWidth*4
@@ -3848,7 +3846,7 @@ do
 						local line=lines[i]
 						if not line then
 							line=rect(chart,t==honey and "Line" or "PollenLine",0,0,1,3.5,ink,2)
-							line.AnchorPoint,line.ZIndex=Vector2.new(0.5,0.5),2
+							line.AnchorPoint,line.ZIndex=Vector2.new(0.5,0.5),t==pollen and 3 or 2
 							lines[i]=line
 						end
 						local dx,dy=x-x0,y-y0
@@ -3856,7 +3854,6 @@ do
 						line.Size=UDim2.fromScale((math.sqrt(dx*dx+dy*dy)+3.6)/width,3.6/height)
 						line.Rotation=math.deg(math.atan2(dy,dx))
 						line.BackgroundColor3,line.Visible=ink,true
-						if t==pollen and i%2==0 and math.abs(curve(honey.pool,i/steps)-y)<0.6 then line.Visible=false end
 						x0,y0=x,y
 					end
 					for i=steps+1,#lines do lines[i].Visible=false end
@@ -3874,7 +3871,7 @@ do
 					t.point=rect(tip,t.name.."Point",-7,0,14,14,t.ink,i==1 and 7 or 2)
 					t.core=rect(t.point,"Center",4,4,6,6,panel,3)
 					t.detail=label(info,i==1 and "Readout" or "PollenReadout","",16,y,280,25,20,bold,t.ink)
-					t.extra=label(info,i==1 and "PeakValue" or "PollenPeakValue","",16,y+24,280,20,14,mid,sub)
+					t.extra=label(info,i==1 and "PeakValue" or "PollenPeakValue","",16,y+24,280,20,14,mid,t==pollen and t.ink or sub)
 					for _,item in ipairs({t.detail,t.extra}) do
 						item.TextScaled=true
 						make("UITextSizeConstraint",item,{MinTextSize=11,MaxTextSize=item.TextSize})
@@ -3904,7 +3901,7 @@ do
 						t.point.Position=UDim2.fromOffset(-7,b.y-7)
 						t.point.BackgroundColor3,t.detail.TextColor3=t.ink,t.ink
 						t.core.BackgroundColor3=panel
-						t.extra.TextColor3=when.TextColor3
+						t.extra.TextColor3=t==pollen and t.ink or when.TextColor3
 						t.detail.Text=formatNumber(b.mean).." "..string.lower(t.name).."/s"
 						t.extra.Text=(t==honey and "Honey" or b.hud==5 and "Game meter" or b.hud==0 and "Backpack gain" or "Meter + backpack").."   ·   Peak "..formatNumber(b.peak).."/s"
 					end
@@ -3928,6 +3925,7 @@ do
 				function skin.historyColors()
 					for _,t in ipairs(both) do
 						t.live.TextColor3,t.legend.BackgroundColor3,t.latest.BackgroundColor3=t.ink,t.ink,t.ink
+						if t==pollen then t.caption.TextColor3,t.peak.TextColor3=t.ink,t.ink end
 					end
 					lastDraw=-1
 				end
