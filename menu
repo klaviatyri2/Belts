@@ -375,7 +375,6 @@ local cfg = {
 		fpsLimit = false,
 		paused = false,
 		folders = false,
-		priorityFilter = "Bee tokens",
 		farmingPage = "Field",
 		dataCategory = "Overview",
 		dataMetric = "Pollen",
@@ -1520,6 +1519,33 @@ connections.CancelAll = function(manager)
 end
 
 local ui = {}
+-- Use the same portable JSON for clipboard, text export and Import Config.
+function profiles.export(name,toFile)
+	if profiles.loading or not saveConfig() then return end
+	local ok,target=pcall(function()
+		local data=assert(profiles.read(name),"Config not found")
+		data.webhook,data.detected=nil,nil
+		if type(data.toys)=="table" then data.toys.stackselect,data.toys.discardselect=nil,nil end
+		if type(data.autofarm)=="table" and ui.priorities then
+			data.autofarm.tokenOrder=ui.priorities.activeOrder(data.autofarm.tokenOrder)
+		end
+		local json=HttpService:JSONEncode(data)
+		if not toFile then setclipboard(json) return "clipboard" end
+		local base=profiles.path(name):sub(1,-6)
+		local path=base..".txt"
+		local index=1
+		while isfile(path) do
+			index+=1
+			path=base.." ("..index..").txt"
+		end
+		writefile(path,json)
+		assert(readfile(path)==json,"Could not verify text export")
+		return path
+	end)
+	if ok then ui.Notify("Config","Exported to "..target)
+	else ui.Notify("Config","Export failed. Check file or clipboard access.") end
+	return ok
+end
 local uiParts = {}
 
 if _G.atlas then
@@ -2433,14 +2459,6 @@ do
 			end)
 			local symbols = {monitor="▣",terminal="›_",search="⌕",panel="◫",eye="◌",power="⏻",reset="↶",arrow="↗",chevron="⌄",resize="◢"}
 			local function icon(parent,key,x,y,w,h,tint,backup)
-				if key=="Priorities" then
-					local box=rect(parent,key,x,y,w,h)
-					for i,offset in ipairs({18,6,14}) do
-						rect(box,"Bar",2,i*10-4,30,3,tint,2)
-						rect(box,"Bar",offset,i*10-7,8,9,tint,4)
-					end
-					return box
-				end
 				if key=="Data" and not art then
 					local box=rect(parent,key,x,y,w,h)
 					for i,height in ipairs({11,22,16}) do
@@ -2746,15 +2764,16 @@ do
 			nav.ScrollBarImageColor3=sub
 			skin.nav=nav
 			skin.navPaint={}
-			local order={"Home","Data","Priorities","Farming","Combat","Quests","Planters","Toys","Hive","RBC",
+			local order={"Home","Data","Farming","Combat","Quests","Planters","Toys","Hive","RBC",
 				"Debug","Config","Console"}
 			skin.navStarts={}
 			local step=72
 			local groups={}
 			local full=0
-			for i,name in ipairs(order) do
-				if i==1 or i==4 or i==11 then
-					local heading=i==1 and "OVERVIEW" or i==4 and "ACTIVITIES" or "TOOLS"
+			local headings={Home="OVERVIEW",Farming="ACTIVITIES",Debug="TOOLS"}
+			for _,name in ipairs(order) do
+				local heading=headings[name]
+				if heading then
 					table.insert(groups,label(nav,"Group",heading,15,full,224,47,17,bold,sub))
 					full+=47
 				end
@@ -4097,16 +4116,22 @@ do
 			end
 			local showFPS,toggleMonitor
 			-- A fixed right-edge HUD. Its position follows the viewport, never the pointer.
-			local fps=rect(ScreenGui,"BeltsFPS",0,0,88,174,panel,24)
+			local fps=rect(ScreenGui,"BeltsFPS",0,0,88,174)
 			fps.Visible,fps.Active,fps.ZIndex=false,false,9
 			fps.AnchorPoint=Vector2.new(1,0.5)
-			local center=Enum.TextXAlignment.Center
-			icon(fps,"brand",26,12,36,36,white)
-			rect(fps,"Divider",18,59,52,1,edge)
-			label(fps,"FPSLabel","FPS",6,68,76,16,13,mid,sub,center)
-			local framesValue=label(fps,"FrameRate","…",6,84,76,26,21,bold,white,center)
-			label(fps,"HoneyLabel","Honey/h",6,119,76,16,13,mid,sub,center)
-			local rateValue=label(fps,"HourlyRate","0",6,135,76,26,20,bold,white,center)
+			local framesValue,rateValue
+			do
+				local face=skin.lift(fps,"Monitor",0,0,88,174,panel,20,false)
+				icon(face,"brand",28,9,32,32,white)
+				local function stat(y,caption,key,initial,size)
+					local tile=skin.lift(face,"Metric",8,y,72,55,color_3,13,false)
+					local center=Enum.TextXAlignment.Center
+					label(tile,key.."Label",caption,2,5,68,16,13,mid,sub,center)
+					return label(tile,key,initial,3,21,66,28,size,bold,white,center)
+				end
+				framesValue=stat(50,"FPS","FrameRate","…",22)
+				rateValue=stat(111,"Honey/h","HourlyRate","0",20)
+			end
 			for _,value in ipairs({framesValue,rateValue}) do
 				make("UITextSizeConstraint",value,{MinTextSize=10,MaxTextSize=value.TextSize})
 				value.TextScaled,value.TextWrapped=true,false
@@ -4115,8 +4140,9 @@ do
 			local function fitMini()
 				local view=viewport()
 				miniScale.Scale=math.max(0.1,math.min(1,(view.X-24)/fps.Size.X.Offset,(view.Y-16)/fps.Size.Y.Offset))
-				local room=(view.Y-fps.Size.Y.Offset*miniScale.Scale)*0.5-8
-				fps.Position=UDim2.new(1,-12,0.5,math.clamp(room,0,24))
+				local height=fps.Size.Y.Offset*miniScale.Scale
+				local room=math.max(0,(view.Y-height)*0.5-8)
+				fps.Position=UDim2.new(1,-12,0.5,math.min(room,24+height))
 			end
 			ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitMini)
 			local function showRate(rate)
@@ -4185,7 +4211,6 @@ do
 				local prefs=cfg.misc
 				if skin.restoreHome then skin.restoreHome(prefs) end
 				if skin.restoreData then skin.restoreData(prefs) end
-				if skin.restorePriorityFilter then skin.restorePriorityFilter(prefs) end
 				if ui.refreshTheme then ui.refreshTheme() end
 				local pos=prefs.windowPosition
 				manuallyPlaced=type(pos)=="table" and type(pos.x)=="number" and type(pos.y)=="number"
@@ -4204,7 +4229,6 @@ do
 			local function mountPriorities()
 				local p={items={},ids={}}
 				ui.priorities=p
-				local dirty=true
 				local function keyOf(name)
 					return (name:lower():gsub("[^%w]",""))
 				end
@@ -4229,6 +4253,8 @@ do
 					["Honey"]="1472135114",
 				}
 				p.abilityIds={
+					["Scratch"]="1104415222",
+					["Festive Mark"]="6077288982",
 					["Blue Boost"]="1442863423",
 					["Red Boost"]="1442859163",
 					["Haste"]="65867881",
@@ -4287,6 +4313,32 @@ do
 						if #row>2 then names[keyOf(item.name.." "..(i-1))]=item end
 					end
 					names[keyOf(item.name)]=item
+				end
+				-- Only the built-in ability catalogue and these six resources can be ranked.
+				-- Additional item icons loaded later are still available to the rest of Belts.
+				local activeIds={"1629547638","2000457501","5877939956","1472425802"}
+				local abilities={}
+				for name in pairs(p.abilityIds) do table.insert(abilities,name) end
+				table.sort(abilities)
+				for _,name in ipairs(abilities) do table.insert(activeIds,p.abilityIds[name]) end
+				for _,name in ipairs({"Strawberry","Blueberry","Pineapple","Sunflower Seed","Snowflake","Gingerbread Bear"}) do
+					table.insert(activeIds,p.lootIds[name])
+				end
+				local allowedIds={}
+				for _,id in ipairs(activeIds) do allowedIds[id]=true end
+				function p.activeOrder(saved)
+					local result,seen={},{}
+					local function add(value)
+						local id=tostring(value)
+						local item=p.ids[formerIds[id] or id] or names[keyOf(id)]
+						if item and allowedIds[item.id] and not seen[item.id] then
+							seen[item.id]=true
+							table.insert(result,item.id)
+						end
+					end
+					if type(saved)=="table" then for _,id in ipairs(saved) do add(id) end end
+					for _,id in ipairs(activeIds) do add(id) end
+					return result
 				end
 				-- One group for every airborne lob. Its artwork and ground-token rules are irrelevant.
 				local lobGroup={name="Lobs",id="lobs",named=true,base=10,searchIds="lob airborne"}
@@ -4437,29 +4489,7 @@ do
 						if not table.find(order,pair[1]) then table.insert(order,pair[1]) end
 					end
 					f.actionOrder=order
-				 local migrating=type(f.tokenOrder)~="table"
-				 f.tokenOrder=normalize(f.tokenOrder,function(id) return p.items[id] and p.items[id].imageId end,function(add)
-				  if not migrating then return end
-				  local selected={}
-				  for id,item in pairs(p.items) do
-				   local level,wide=p.rule(id)
-				   if item.imageId and (wide or level>5 or type(f.priority)=="table" and f.priority[item.name]) then
-				    table.insert(selected,{id=id,score=level+(wide and 10 or 0)})
-				   end
-				  end
-				  table.sort(selected,function(a,b)
-				   if a.score~=b.score then return a.score>b.score end
-				   return p.items[a.id].name<p.items[b.id].name
-				  end)
-				  add("1629547638")
-				  if type(f.priority)~="table" then
-				   for _,name in ipairs({"Strawberry","Blueberry","Pineapple","Sunflower Seed","Coconut","Red Extract","Blue Extract","Glitter","Glue","Oil","Enzymes","Tropical Drink","Magic Bean","Gingerbread Bear"}) do
-				    local item=names[keyOf(name)]
-				    if item then add(item.id) end
-				   end
-				  end
-				  for _,entry in ipairs(selected) do add(entry.id) end
-				 end)
+					f.tokenOrder=p.activeOrder(f.tokenOrder)
 				 p.reindex()
 				 if p.paintOrder then p.paintOrder() end
 				end
@@ -4508,7 +4538,6 @@ do
 						config.prioritytokens=false
 					end
 					p.restoreOrder()
-					dirty=true
 				end
 			function p.baseLevel(item)
 				if not item then return 5 end
@@ -4536,55 +4565,22 @@ do
 						end
 					end
 					p.ids["1629547638"].base=10
-					dirty=true
 				end
-				local container=rect(content,"Priorities",36,110,1284,918)
+				local container=rect(content,"Priorities",36,172,1284,852)
 				skin.priorities=container
 				container.Visible=false
-				local view=rect(container,"Tokens",0,0,1284,918)
-				local details=rect(container,"Petals",0,0,1284,918)
+				local details=rect(container,"Blooms",0,0,1284,918)
 				details.Visible=false
 				local center=Enum.TextXAlignment.Center
 				local function button(parent,id,text,x,y,w,h,fn)
-					local b=action(parent,id,x,y,w,h,id=="OpenPetals" and white or color_3,13,fn)
+					local b=action(parent,id,x,y,w,h,color_3,13,fn)
 					label(b,"Label",text,0,0,w,h,20,bold,white,center)
 					return b
 				end
-				local bar=rect(view,"Search",0,0,390,58,panel,15)
-				skin.relief(bar,false,true)
-				icon(bar,"search",18,16,26,26,sub)
-				local search=rect(bar,"Query",57,0,315,58,nil,nil,"TextBox")
-				search.Text,search.PlaceholderText,search.ClearTextOnFocus="","Find token or ID",false
-				search.TextSize,search.Font,search.TextColor3,search.PlaceholderColor3=21,mid,white,sub
-				search.TextXAlignment=Enum.TextXAlignment.Left
-				local filter,pageIndex,rows,filtered=1,1,{},{}
-				local filters={"Tokens","Always get","Edited"}
-				local filterButtons={}
-				function skin.restorePriorityFilter(prefs)
-					filter=table.find(filters,prefs.priorityFilter) or 1
-				end
-				local render
-				for i,title in ipairs(filters) do
-					filterButtons[i]=button(view,"Filter"..i,title,408+(i-1)*153,0,150,58,function()
-						filter,pageIndex=i,1
-						cfg.misc.priorityFilter=title
-						saveConfig()
-						search.Text=""
-						render()
-					end)
-				end
-				local count=label(view,"Count","",868,0,254,58,18,mid,sub,Enum.TextXAlignment.Right)
-				label(view,"Name","TOKEN",22,73,272,40,17,bold,sub)
 				local refreshGroup
-				label(view,"Range","PRIORITY     /     10  HIGHEST",460,73,520,40,17,bold,sub)
-				label(view,"AlwaysGet","ALWAYS GET",1046,73,225,40,17,bold,sub,center)
-				local empty=label(view,"Empty","No matching tokens",0,370,1284,75,25,mid,sub,center)
 				local function paint(row,animate)
 					local level,wide=p.rule(row.item.id)
 					row.number.Text=tostring(level)
-					row.image.Visible=not row.item.petal and row.item.imageId~=nil
-					row.check.Visible=row.item.petal~=nil
-					row.orb.Visible=row.item==lobGroup
 					row.swatch.Visible=row.item.petal~=nil
 					if row.check.Visible then
 						local on=p.enabled(row.item.id)
@@ -4603,26 +4599,7 @@ do
 					local item=row.item
 					local config=cfg.autofarm
 					if type(config.tokenrules)~="table" then config.tokenrules={} end
-				if not item.petal and not wide and level==p.baseLevel(item) then
-					config.tokenrules[item.id]=nil
-				else
 					config.tokenrules[item.id]={level=level,wide=wide,enabled=item.petal and p.enabled(item.id),name=item.named and item.name or nil}
-				end
-					if item.imageId and p.tokenRank then
-					 local order=config.tokenOrder
-					 local i=p.tokenRank[item.id]
-					 if i then table.remove(order,i) end
-					 if wide or level>5 then
-					  local score=level+(wide and 10 or 0)
-					  local at=#order+1
-					  for j,id in ipairs(order) do
-					   local other,always=p.rule(id)
-					   if other+(always and 10 or 0)<score then at=j break end
-					  end
-					  table.insert(order,at,item.id)
-					 end
-					 p.reindex()
-					end
 					paint(row,true)
 				end
 				local function persist()
@@ -4633,11 +4610,6 @@ do
 					local box=rect(parent,"Row"..i,0,y,width,79,panel,16)
 					skin.relief(box,false,false)
 					row.box=box
-					row.image=rect(box,"PriorityIcon",20,14,51,51,nil,nil,"ImageLabel")
-					row.image.ScaleType=Enum.ScaleType.Fit
-					row.orb=rect(box,"Lob",32,26,27,27,white,14)
-					rect(row.orb,"Highlight",5,5,7,7,color_4,4)
-					row.orb.Visible=false
 					row.title=label(box,"TokenName","",89,0,344,79,22,bold,white)
 					row.title.TextTruncate=Enum.TextTruncate.AtEnd
 					row.check=action(box,"Collect",312,18,96,43,nil,13,function()
@@ -4664,7 +4636,7 @@ do
 						if not pointer(press) or dragState or not row.item or levelRail.AbsoluteSize.X<=0 then return end
 						local item=row.item
 						local function active()
-							return container.Visible and row.item==item and row.box.Visible and parent.Visible and (parent==view or details.Visible)
+							return container.Visible and row.item==item and row.box.Visible and parent.Visible and details.Visible
 						end
 						local candidate=p.rule(item.id)
 						track(press,levelRail,function(t)
@@ -4678,7 +4650,7 @@ do
 							local old,wide=p.rule(item.id)
 							if commit and active() and candidate~=old then
 								edit(row,candidate,wide)
-								pending.tokenrules=true
+								persist()
 							else
 								paint(row,false)
 							end
@@ -4689,13 +4661,11 @@ do
 						local level,wide=p.rule(row.item.id)
 						edit(row,level,not wide)
 						persist()
-						if view.Visible and filter==2 then render() end
 					end)
 					row.rail=rect(toggle,"Track",38,13,77,43,color_5,22)
 					row.thumb=rect(row.rail,"Thumb",5,5,33,33,sub,17)
 					return row
 				end
-				for i=1,8 do rows[i]=createRow(view,i,119+(i-1)*87,1284) end
 				local function selectGroup(on)
 					local farm=cfg.autofarm
 					if type(farm.tokenrules)~="table" then farm.tokenrules={} end
@@ -4714,13 +4684,7 @@ do
 				list.ElasticBehavior=Enum.ElasticBehavior.Never
 				list.CanvasPosition=Vector2.new(0,0)
 				local detailRows={}
-				local function openTokens()
-					details.Visible=false
-					view.Visible=true
-					skin.heading.Text="Priorities"
-					render()
-				end
-				button(details,"Back","‹   Priorities",0,0,188,58,openTokens)
+				button(details,"Back","‹   Priorities",0,0,188,58,function() p.showBoard() end)
 				local field=rect(details,"Search",204,0,356,58,panel,15)
 				skin.relief(field,false,true)
 				icon(field,"search",18,16,26,26,sub)
@@ -4730,10 +4694,10 @@ do
 				query.TextXAlignment=Enum.TextXAlignment.Left
 				button(details,"All","All",1034,0,119,58,function() selectGroup(true) end)
 				button(details,"None","None",1165,0,119,58,function() selectGroup(false) end)
-				local groupName=label(details,"Kind","PETAL",22,73,268,40,17,bold,sub)
+				label(details,"Kind","BLOOM COLOR",22,73,268,40,17,bold,sub)
 				label(details,"CollectTitle","COLLECT",300,73,120,40,17,bold,sub,center)
 				label(details,"Range","PRIORITY     /     10  HIGHEST",460,73,520,40,17,bold,sub)
-				label(details,"AlwaysGet","ALWAYS GET",1046,73,225,40,17,bold,sub,center)
+				label(details,"AlwaysGet","PREFER",1046,73,225,40,17,bold,sub,center)
 				local hint=label(details,"Hint","",0,849,1284,65,19,mid,sub)
 				local noMatch=label(details,"Empty","",0,370,1284,75,25,mid,sub,center)
 				refreshGroup=function()
@@ -4742,7 +4706,7 @@ do
 					for _,name in ipairs(ui.bloomOrder) do table.insert(items,p.petals["petal:"..name]) end
 					local n=0
 					for _,entry in ipairs(items) do
-						if not entry.name:lower():find(q,1,true) and not (entry.imageId and entry.imageId:find(q,1,true)) then continue end
+						if not entry.petal:lower():find(q,1,true) then continue end
 						n+=1
 						local row=detailRows[n]
 						if not row then
@@ -4753,8 +4717,7 @@ do
 						end
 						row.item=entry
 						row.box.Visible=true
-						row.title.Text=entry.name
-						row.image.Image=entry.imageId and "rbxassetid://"..entry.imageId or ""
+						row.title.Text=entry.petal
 						paint(row,false)
 					end
 					for i=n+1,#detailRows do
@@ -4763,89 +4726,21 @@ do
 					end
 					list.CanvasSize=UDim2.fromOffset(0,math.max(0,n*87-8))
 					noMatch.Visible=n==0
-					dirty=false
 				end
-				local function openPetals()
-					view.Visible,details.Visible=false,true
-					skin.heading.Text="Priorities   /   Petals"
-					groupName.Text="PETAL"
-					query.PlaceholderText="Find a petal"
-					hint.Text="Enabled petals come first. Always get takes precedence over their numeric priority."
-					noMatch.Text="No matching petals"
-					list.CanvasPosition=Vector2.new(0,0)
+				local function openBlooms()
+					details.Visible=true
+					skin.heading.Text="Farming   /   Blooms"
+					query.PlaceholderText="Find a color"
+					hint.Text="Applies to blooms and petal drops. Preferred colors come first, then higher levels."
+					noMatch.Text="No matching colors"
+					list.CanvasPosition=Vector2.zero
 					query.Text=""
 					refreshGroup()
 				end
-				local open=button(view,"OpenPetals","Petals   ›",1142,0,142,58,openPetals)
-				open.Label.TextColor3=ink
 				query:GetPropertyChangedSignal("Text"):Connect(function()
 					list.CanvasPosition=Vector2.new(0,0)
 					refreshGroup()
 				end)
-				p.openTokens=openTokens
-				local skip=action(view,"SkipActive",0,830,834,70,nil,nil,function()
-					cfg.autofarm.skipactive=not cfg.autofarm.skipactive
-					persist()
-					render()
-				end)
-				local skipTrack=rect(skip,"Track",4,14,77,43,color_5,22)
-				local skipKnob=rect(skipTrack,"Thumb",5,5,33,33,sub,17)
-				label(skip,"Caption","Skip active buffs",100,0,250,70,23,bold,white)
-				label(skip,"Hint","Skip buffs with at least 5 seconds left.",346,0,500,70,18,mid,sub)
-				local prev=button(view,"Prev","‹",918,836,74,56,function() pageIndex=pageIndex-1 render() end)
-				local nextButton=button(view,"Next","›",1210,836,74,56,function() pageIndex=pageIndex+1 render() end)
-				local pages=label(view,"Pages","",995,836,212,56,20,bold,white,center)
-				render=function()
-					dirty=false
-					skin.slideSwitch(skipTrack,skipKnob,cfg.autofarm.skipactive==true,5,39,5,false)
-					filtered={}
-					local query=search.Text:lower()
-					local rules=cfg.autofarm.tokenrules
-					for id,item in pairs(p.items) do
-						local _,wide=p.rule(id)
-						if item~=lobGroup and (filter==1 or filter==2 and wide or filter==3 and type(rules)=="table" and rules[id])
-							and (item.name:lower():find(query,1,true) or item.searchIds:find(query,1,true)) then
-							filtered[#filtered+1]=item
-						end
-					end
-					table.sort(filtered,function(a,b)
-						if a.named~=b.named then return a.named==true end
-						if a.name==b.name then return a.id<b.id end
-						return a.name:lower()<b.name:lower()
-					end)
-					for i,b in ipairs(filterButtons) do
-						b.Label.TextColor3=i==filter and white or sub
-						b.BackgroundTransparency=i==filter and 0 or 1
-					end
-					local total=math.max(1,math.ceil(#filtered/8))
-					pageIndex=math.clamp(pageIndex,1,total)
-					count.Text=tostring(#filtered)..(#filtered==1 and " token" or " tokens")
-					pages.Text=pageIndex.."   /   "..total
-					empty.Visible=#filtered==0
-					prev.Visible=pageIndex>1
-					nextButton.Visible=pageIndex<total
-					for i,row in ipairs(rows) do
-						local item=filtered[(pageIndex-1)*8+i]
-						row.item=item
-						row.box.Visible=item~=nil
-						if item then
-							row.title.Text=item.name
-							row.image.Image=item.imageId and "rbxassetid://"..item.imageId or ""
-							paint(row,false)
-						end
-					end
-				end
-				search:GetPropertyChangedSignal("Text"):Connect(function() pageIndex=1 render() end)
-				p.render=render
-				local elapsed=0
-				connections:Add("PrioritiesList",RunService.Heartbeat:Connect(function(dt)
-					if not container.Visible or not dirty or dragState then return end
-					elapsed=elapsed+dt
-					if elapsed>=0.6 then
-						elapsed=0
-						if details.Visible then refreshGroup() else render() end
-					end
-				end))
 				do
 				 local board=rect(container,"Order",0,0,1284,852)
 				 local left=rect(board,"Actions",0,0,625,850,panel,20)
@@ -4863,9 +4758,9 @@ do
 				  return b
 				 end
 				 text(left,"Title","Farm actions",22,10,310,47,25,bold,white)
-				 text(left,"Hint","Drag or use arrows · keep Patrol last for idle only",22,54,570,34,19,mid,sub)
+				 text(left,"Hint","Drag by the dots or use the arrows to reorder",22,54,570,34,19,mid,sub)
 				 text(right,"Title","Active order",22,10,430,47,25,bold,white)
-				 text(right,"Hint","Drag to reorder · × returns a token to normal",22,54,594,34,19,mid,sub)
+					text(right,"Hint","Bee tokens and six resources · drag by the dots",22,54,600,34,19,mid,sub)
 				 local function scroll(parent,y,h)
 				  local list=rect(parent,"Rows",12,y,603,h,nil,nil,"ScrollingFrame")
 				  list.CanvasSize=UDim2.new()
@@ -4873,188 +4768,254 @@ do
 				  list.ScrollBarImageColor3=light
 				  list.ScrollingDirection=Enum.ScrollingDirection.Y
 				  list.ClipsDescendants=true
+					 list.Active=true
+					 list.ElasticBehavior=Enum.ElasticBehavior.Never
 				  return list
 				 end
 				 local tasks=scroll(left,100,666)
 				 local active=scroll(right,100,666)
-				 local picker=scroll(right,100,666)
-				 picker.Name="Available"
-				 local input=rect(right,"Search",16,47,598,45,pill,10,"TextBox")
-				 input.Text,input.PlaceholderText,input.ClearTextOnFocus="","Find token or ID",false
-				 input.TextSize,input.Font,input.TextColor3,input.PlaceholderColor3=20,mid,white,sub
-				 local picking=false
-				 local drag
-				 local pools={}
-				 local height=55
-				 local function commit()
-				  p.reindex()
-				  p.paintOrder()
-				  persist()
-				 end
-				 local function move(key,i,j)
-				  local data=cfg.autofarm[key]
-				  if i==j or not data[i] or not data[j] then return end
-				  table.insert(data,j,table.remove(data,i))
-				  commit()
-				 end
-				 local function makeRow(list,i,key)
-				  local row={}
-				  local isTask=key=="actionOrder"
-				  local choose=list==picker
-				  local base=rect(list,"Row"..i,2,(i-1)*height,588,height-4,pill,12)
-				  row.base=base
-				  row.number=text(base,"Order","",32,0,43,51,18,mid,sub,center)
-				  if not isTask then
-				   row.icon=rect(base,"PriorityIcon",82,5,41,41,nil,nil,"ImageLabel")
-				   row.icon.ScaleType=Enum.ScaleType.Fit
-				  end
-				  row.title=text(base,"Name","",isTask and 83 or 137,0,isTask and 386 or 380,51,21,mid,white)
-				  if choose then
-				   btn(base,"+",534,5,44,40,function()
-				    if not row.id or p.tokenRank[row.id] then return end
-				    table.insert(cfg.autofarm.tokenOrder,row.id)
-				    commit()
-				   end)
-				  else
-				   local handle=rect(base,"Drag",0,0,isTask and 474 or 528,51,nil,nil,"TextButton")
-				   for k=0,5 do rect(handle,"Dot",13+k%2*8,15+math.floor(k/2)*9,4,4,sub,2) end
-				   handle.InputBegan:Connect(function(event)
-				    local touch=event.UserInputType==Enum.UserInputType.Touch
-				    if not touch and event.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-				    if drag then return end
-				    if touch and (event.Position.X-handle.AbsolutePosition.X)>76*board.AbsoluteSize.X/1284 then return end
-				    drag={event=event,touch=touch,list=list,key=key,i=i,j=i,row=row,y=event.Position.Y,version=p.version}
-				    list.ScrollingEnabled=false
-				    base.BackgroundColor3=light:Lerp(pill,.6)
-				   end)
-				   if isTask then
-				    row.up=btn(base,"↑",479,5,46,41,function() move(key,i,i-1) end)
-				    row.down=btn(base,"↓",532,5,46,41,function() move(key,i,i+1) end)
-				   else
-				    btn(base,"×",534,5,44,41,function()
-				     table.remove(cfg.autofarm.tokenOrder,i)
-				     commit()
-				    end)
-				   end
-				  end
-				  return row
-				 end
-				 local function paint(list,key,ids)
-				  local pool=pools[list] or {}
-				  pools[list]=pool
-				  list.CanvasSize=UDim2.fromOffset(0,#ids*height)
-				  for i,id in ipairs(ids) do
-				   local row=pool[i] or makeRow(list,i,key)
-				   pool[i]=row
-				   row.base.Visible=true
-				   row.id=id
-				   row.base.BackgroundColor3=pill
-				   row.number.Text=tostring(i)
-				   if row.icon then
-				    local item=p.items[id]
-				    row.title.Text=item.name
-				    row.icon.Image="rbxassetid://"..item.imageId
-				   else
-				    row.title.Text=p.titles[id]
-				    row.up.Caption.TextColor3=i==1 and sub or white
-				    row.down.Caption.TextColor3=i==#ids and sub or white
-				   end
-				  end
-				  for i=#ids+1,#pool do pool[i].base.Visible=false end
-				 end
-				 local toggle=btn(right,"+  Add tokens",388,778,226,54,function()
-				  picking=not picking
-				  input.Text=""
-				  p.paintOrder()
-				 end)
-				 local noItems=text(right,"Empty","",20,260,595,80,21,mid,sub,center)
-				 function p.paintOrder()
-				  local f=cfg.autofarm
-				  if type(f.actionOrder)~="table" then return end
-				  left.Title.Text="Farm actions   ·   "..#f.actionOrder
-				  paint(tasks,"actionOrder",f.actionOrder)
-				  right.Title.Text=picking and "Available tokens" or "Active order   ·   "..#f.tokenOrder
-				  right.Hint.Visible=not picking
-				  picker.Visible,input.Visible,active.Visible=picking,picking,not picking
-				  toggle.Caption.Text=picking and "Done" or "+  Add tokens"
-				  local ids=f.tokenOrder
-				  if picking then
-				   ids={}
-				   local query=input.Text:lower()
-				   for id,item in pairs(p.items) do
-				    if item.imageId and not p.tokenRank[id] and (item.name:lower():find(query,1,true) or id:find(query,1,true)) then table.insert(ids,id) end
-				   end
-				   table.sort(ids,function(a,b) return p.items[a].name<p.items[b].name end)
-				  end
-				  noItems.Text=picking and "No matching tokens" or "Add tokens to give them priority"
-				  noItems.Visible=#ids==0
-				  paint(picking and picker or active,"tokenOrder",ids)
-				 end
-				 input:GetPropertyChangedSignal("Text"):Connect(function()
-				  picker.CanvasPosition=Vector2.zero
-				  if picking then p.paintOrder() end
-				 end)
-				 local function finish(apply)
-				  local d=drag
-				  if not d then return end
-				  drag=nil
-				  d.list.ScrollingEnabled=true
-				  d.row.base.BackgroundColor3=pill
-				  if d.target then d.target.base.BackgroundColor3=pill end
-				  if apply and d.version==p.version then move(d.key,d.i,d.j) end
-				 end
-				 connections:Add("OrderMotion",UserInputService.InputChanged:Connect(function(e)
-				  if drag and (e==drag.event or not drag.touch and e.UserInputType==Enum.UserInputType.MouseMovement) then drag.y=e.Position.Y end
-				 end))
-				 connections:Add("OrderEnd",UserInputService.InputEnded:Connect(function(e)
-				  if drag and (e==drag.event or not drag.touch and e.UserInputType==Enum.UserInputType.MouseButton1) then finish(true) end
-				 end))
-				 connections:Add("OrderDrag",RunService.Heartbeat:Connect(function(dt)
-				  local d=drag
-				  if not d then return end
-				  if not container.Visible or not board.Visible or not ImageLabel.Visible or not ScreenGui.Enabled or d.version~=p.version then finish(false) return end
-				  local list=d.list
-				  local y=d.y-list.AbsolutePosition.Y
-				  local scale=math.max(.01,board.AbsoluteSize.X/1284)
-				  local delta=y<24 and -1 or y>list.AbsoluteSize.Y-24 and 1 or 0
-				  if delta~=0 then list.CanvasPosition+=Vector2.new(0,delta*dt*450*scale) end
-				  local index=math.clamp(1+math.floor((y+list.CanvasPosition.Y)/(height*scale)),1,#cfg.autofarm[d.key])
-				  if d.target and d.target~=d.row then d.target.base.BackgroundColor3=pill end
-				  d.j,d.target=index,pools[list][index]
-				  d.target.base.BackgroundColor3=pill:Lerp(light,.42)
-				 end))
-				 function p.showBoard()
-				  if not p.actionRank then p.restoreOrder() end
-				  board.Visible,view.Visible,details.Visible=true,false,false
-				  picking=false
-				  p.paintOrder()
-				 end
-				 p.openTokens=p.showBoard
-				 local function advanced()
-				  board.Visible=false
-				  openTokens()
-				 end
-				 btn(left,"Reset actions",16,778,215,54,function()
-				  cfg.autofarm.actionOrder=false
-				  p.restoreOrder()
-				  persist()
-				 end)
-				 btn(left,"Petals & token rules",248,778,357,54,advanced)
-				 btn(right,"Reset tokens",16,778,209,54,function()
-				  cfg.autofarm.tokenOrder=false
-				  p.restoreOrder()
-				  persist()
-				 end)
-				 local back=btn(container,"‹  Order",0,0,150,55,p.showBoard)
-				 for _,page in ipairs({view,details}) do
-				  local scale=Instance.new("UIScale")
-				  scale.Scale=.85
-				  scale.Parent=page
-				  page.Position=UDim2.fromOffset(170,8)
-				 end
-				 board:GetPropertyChangedSignal("Visible"):Connect(function() back.Visible=not board.Visible end)
-				 back.Visible=false
-				 view.Visible=false
+					-- Stable row identities let arrow clicks, drops and resets animate the same way.
+					local stride,centerX=57,298
+					local drag,animating
+					local function slot(i) return (i-.5)*stride end
+					local function column(list,key)
+						local marker=rect(list,"Origin",0,0,1,1)
+						local gap=rect(list,"DropSlot",12,0,572,51,skin.accent,12)
+						gap.Visible=false
+						gap.BackgroundTransparency=.8
+						local edge=glyphStroke(gap,skin.accent,1.8,.12)
+						local line=rect(list,"InsertLine",9,0,577,3,skin.accent,2)
+						line.Visible,line.ZIndex=false,6
+						rect(line,"Start",0,-2,7,7,white,4)
+						rect(line,"End",570,-2,7,7,white,4)
+						return {list=list,key=key,rows={},gap=gap,edge=edge,line=line,origin=marker}
+					end
+					local actions=column(tasks,"actionOrder")
+					local tokenColumn=column(active,"tokenOrder")
+					local function layout(col)
+						local d=drag
+						if d and d.col~=col then d=nil end
+						for i,id in ipairs(cfg.autofarm[col.key]) do
+							local row=col.rows[id]
+							if not row then continue end
+							local index=i
+							if d then
+								if i==d.from then index=d.to
+								elseif i>d.from and i<=d.to then index=i-1
+								elseif i<d.from and i>=d.to then index=i+1 end
+							end
+							row.index=i
+							row.target=slot(index)
+							row.number.Text=tostring(index)
+							if row.up then
+								row.up.Caption.TextColor3=index==1 and sub or white
+								row.down.Caption.TextColor3=index==#cfg.autofarm[col.key] and sub or white
+							end
+						end
+						col.gap.Visible=d~=nil
+						col.line.Visible=d~=nil
+						if d then
+							local top=(d.to-1)*stride
+							col.gap.Position=UDim2.fromOffset(12,top+3)
+							col.line.Position=UDim2.fromOffset(9,top+1)
+						end
+						animating=true
+					end
+					local function move(col,from,to)
+						local ids=cfg.autofarm[col.key]
+						if from~=to and ids[from] and ids[to] then
+							table.insert(ids,to,table.remove(ids,from))
+							p.reindex()
+							layout(col)
+							persist()
+						else
+							layout(col)
+						end
+					end
+					local function visible()
+						return cfg and root.Visible and container.Visible and board.Visible and ImageLabel.Visible and ScreenGui.Enabled
+					end
+					local function scale()
+						return math.max(.01,board.AbsoluteSize.X/1284)
+					end
+					local function updateDrag(dt)
+						local d=drag
+						local col=d.col
+						local list=col.list
+						local factor=scale()
+						local h=list.AbsoluteSize.Y/factor
+						local y=(d.y-list.AbsolutePosition.Y)/factor
+						local count=#cfg.autofarm[col.key]
+						if d.moved and dt>0 then
+							local speed=math.clamp((y-h+54)/54,0,1)-math.clamp((54-y)/54,0,1)
+							if speed~=0 then
+								local maxY=math.max(0,count*stride-h)
+								local offset=math.clamp(list.CanvasPosition.Y+speed*dt*510,0,maxY)
+								list.CanvasPosition=Vector2.new(0,offset)
+							end
+						end
+						-- Read the rendered scroll offset so the pointer stays aligned at any UI scale.
+						local scrollY=(list.AbsolutePosition.Y-col.origin.AbsolutePosition.Y)/factor
+						local centerY=math.clamp(y-d.grab,28,h-28)+scrollY
+						d.center=centerY
+						local index=d.moved and math.clamp(1+math.floor(centerY/stride),1,count) or d.from
+						if d.to~=index then
+							d.to=index
+							layout(col)
+						end
+					end
+					local function finish(commit)
+						local d=drag
+						if not d then return end
+						if commit and visible() and d.version==p.version then updateDrag(0) else commit=false end
+						drag=nil
+						d.col.list.ScrollingEnabled=true
+						d.row.base.ZIndex=4
+						d.row.stroke.Enabled=false
+						d.row.base.BackgroundColor3=pill
+						if commit then move(d.col,d.from,d.to) else layout(d.col) end
+					end
+					local function makeRow(col,id,i)
+						local isTask=col==actions
+						local base=rect(col.list,"Row"..i,centerX,slot(i),556,51,pill,12)
+						base.AnchorPoint=Vector2.new(.5,.5)
+						base.ZIndex=2
+						local zoom=Instance.new("UIScale")
+						zoom.Scale,zoom.Parent=1,base
+						local stroke=glyphStroke(base,skin.accent,1.8,.05)
+						stroke.Enabled=false
+						local row={base=base,y=slot(i),zoom=zoom,stroke=stroke}
+						row.number=text(base,"Order","",32,0,44,51,18,mid,sub,center)
+						local item=not isTask and p.items[id]
+						if item then
+							local image=rect(base,"PriorityIcon",78,6,39,39,nil,nil,"ImageLabel")
+							image.ScaleType=Enum.ScaleType.Fit
+							image.Image="rbxassetid://"..item.imageId
+						end
+						text(base,"Name",isTask and p.titles[id] or item.name,isTask and 82 or 129,0,isTask and 355 or 415,51,21,mid,white)
+						local handle=rect(base,"Drag",0,0,78,51,nil,nil,"TextButton")
+						handle.ZIndex=3
+						for k=0,5 do rect(handle,"Dot",13+k%2*8,15+math.floor(k/2)*9,4,4,sub,2) end
+						handle.InputBegan:Connect(function(press)
+							if drag or dragState or not pointer(press) or not visible() then return end
+							local start=press.Position.Y
+							local grab=(start-base.AbsolutePosition.Y-base.AbsoluteSize.Y*.5)/scale()
+							drag={col=col,row=row,from=row.index,to=row.index,grab=grab,y=start,start=start,center=row.y,
+								event=press,touch=press.UserInputType==Enum.UserInputType.Touch,version=p.version}
+							col.list.ScrollingEnabled=false
+							base.ZIndex=5
+							base.BackgroundColor3=pill:Lerp(light,.34)
+							stroke.Color,stroke.Enabled=skin.accent,true
+							col.gap.BackgroundColor3,col.edge.Color,col.line.BackgroundColor3=skin.accent,skin.accent,skin.accent
+							layout(col)
+						end)
+						if isTask then
+							row.up=btn(base,"↑",447,5,46,41,function()
+								if not drag then move(col,row.index,row.index-1) end
+							end)
+							row.down=btn(base,"↓",500,5,46,41,function()
+								if not drag then move(col,row.index,row.index+1) end
+							end)
+						end
+						return row
+					end
+					local function paintColumn(col)
+						local ids=cfg.autofarm[col.key]
+						col.list.CanvasSize=UDim2.fromOffset(0,#ids*stride)
+						for i,id in ipairs(ids) do
+							if not col.rows[id] then col.rows[id]=makeRow(col,id,i) end
+						end
+						layout(col)
+					end
+					local function animate(col,dt)
+						local moving=false
+						for _,row in pairs(col.rows) do
+							local held=drag and drag.row==row
+							local target=held and drag.center or row.target
+							local size=held and 1.055 or 1
+							local offset=target-row.y
+							local grow=size-row.zoom.Scale
+							if math.abs(offset)<.12 and math.abs(grow)<.0008 then
+								if row.y~=target then row.y=target row.base.Position=UDim2.fromOffset(centerX,target) end
+								if row.zoom.Scale~=size then row.zoom.Scale=size end
+								if not held then row.base.ZIndex=2 end
+							else
+								moving=true
+								row.y+=offset*(1-math.exp(-(held and 42 or 24)*dt))
+								row.zoom.Scale+=grow*(1-math.exp(-25*dt))
+								row.base.Position=UDim2.fromOffset(centerX,row.y)
+							end
+						end
+						return moving
+					end
+					connections:Add("OrderMotion",UserInputService.InputChanged:Connect(function(e)
+						local d=drag
+						if d and (e==d.event or not d.touch and e.UserInputType==Enum.UserInputType.MouseMovement) then
+							d.y=e.Position.Y
+							if math.abs(d.y-d.start)>=3 then d.moved=true end
+						end
+					end))
+					connections:Add("OrderEnd",UserInputService.InputEnded:Connect(function(e)
+						local d=drag
+						if d and (e==d.event or not d.touch and e.UserInputType==Enum.UserInputType.MouseButton1) then
+							finish(e.UserInputState~=Enum.UserInputState.Cancel)
+						end
+					end))
+					connections:Add("OrderFocus",UserInputService.WindowFocusReleased:Connect(function() finish(false) end))
+					connections:Add("OrderDrag",RunService.RenderStepped:Connect(function(dt)
+						if not cfg or not drag and not animating then return end
+						if drag then
+							if not visible() or drag.version~=p.version then finish(false)
+							else updateDrag(math.min(dt,.05)) end
+						end
+						local a=animate(actions,dt)
+						local b=animate(tokenColumn,dt)
+						animating=a or b
+					end))
+					local skip=action(right,"SkipActive",360,8,252,51,nil,nil,function()
+						if drag then return end
+						cfg.autofarm.skipactive=not cfg.autofarm.skipactive
+						p.paintOrder()
+						persist()
+					end)
+					label(skip,"Caption","Skip active buffs",0,0,165,51,18,mid,white)
+					local rail=rect(skip,"Track",170,4,77,43,color_5,22)
+					local knob=rect(rail,"Thumb",5,5,33,33,sub,17)
+					function p.paintOrder()
+						if type(cfg.autofarm.actionOrder)~="table" then return end
+						finish(false)
+						left.Title.Text="Farm actions   ·   "..#cfg.autofarm.actionOrder
+						right.Title.Text="Active order   ·   "..#cfg.autofarm.tokenOrder
+						skin.slideSwitch(rail,knob,cfg.autofarm.skipactive==true,5,39,5,board.Visible)
+						paintColumn(actions)
+						paintColumn(tokenColumn)
+					end
+					function p.showBoard()
+						if not p.actionRank then p.restoreOrder() end
+						board.Visible,details.Visible=true,false
+						skin.heading.Text="Farming"
+						p.paintOrder()
+					end
+					local function reset(col)
+						if drag then return end
+						cfg.autofarm[col.key]=false
+						p.restoreOrder()
+						col.list.CanvasPosition=Vector2.zero
+						persist()
+					end
+					btn(left,"Reset actions",16,778,242,54,function() reset(actions) end)
+					btn(left,"Bloom Settings",271,778,334,54,function()
+						if drag then return end
+						board.Visible=false
+						openBlooms()
+					end)
+					btn(right,"Reset tokens",16,778,242,54,function() reset(tokenColumn) end)
+					btn(right,"Export Config (.txt)",271,778,344,54,function()
+						if not drag then profiles.export(state.config,true) end
+					end)
+					local fit=Instance.new("UIScale")
+					fit.Scale,fit.Parent=.92,details
+					details.Position=UDim2.fromOffset(51,1)
 				end
 			end
 			mountPriorities()
@@ -6241,9 +6202,9 @@ do
 		if tabName=="Data" then
 			table.insert(fieldClones,{"Player stats session items inventory gear honey pollen tickets badges abilities target practice fire flame bombs",clone})
 		end
-		if tabName=="Priorities" then table.insert(fieldClones,{"Token priority always get skip active buffs ranking Petals Lobs",clone}) end
 		if tabName=="Farming" then
 			table.insert(fieldClones,{"Fast Coconut Tween Auto Combo Catcher Switch Field Coconut Combo Main Alt",clone})
+			table.insert(fieldClones,{"Priorities Token priority Active order Skip active buffs Bloom Settings Petals Lobs",clone})
 		end
 		if tabName=="Home" then
 			table.insert(fieldClones,{"Session honey Honey per hour Honey / sec Pollen / sec Uptime Stop all Reset session stats FPS monitor Auto rejoin Mute game sound audio Minimum graphics quality FPS limit frame cap",clone})
@@ -6317,8 +6278,6 @@ do
 			ScrollingFrame2 = skin.home
 		elseif tabName=="Data" then
 			ScrollingFrame2 = uiParts.Data
-		elseif tabName=="Priorities" then
-			ScrollingFrame2 = skin.priorities
 		elseif tabName=="Console" then
 			ScrollingFrame2=skin.consolePage
 		else
@@ -6362,7 +6321,6 @@ do
 		   list.Visible=key~="Priorities"
 		   if reset then list.CanvasPosition=Vector2.zero end
 		  end
-		  skin.priorities.Position=UDim2.fromOffset(36,172)
 		  skin.priorities.Visible=key=="Priorities"
 		  if skin.priorities.Visible then ui.priorities.showBoard() end
 		  skin.heading.Text="Farming"
@@ -6397,7 +6355,6 @@ do
 			skin.heading.Text = tabName
 			logger.visible=tabName=="Console"
 			if logger.visible then skin.showLog() end
-			if tabName=="Priorities" then skin.priorities.Position=UDim2.fromOffset(36,110) ui.priorities.openTokens() end
 			if tabApi.show then tabApi.show(cfg.misc.farmingPage) end
 			skin.heading.Visible = tabName~="Home"
 			if ui.ready then skin.reveal() end
@@ -8649,7 +8606,6 @@ do
 	controls = {
 		home = ui.AddTab("Home", "rbxassetid://10723415903", nil, true),
 		data = ui.AddTab("Data", nil, false),
-		priorities = ui.AddTab("Priorities",nil,false),
 		farming = ui.AddTab("Farming", "rbxassetid://10723407389", true),
 		combat = ui.AddTab("Combat", "rbxassetid://10734975692", true),
 		quests = ui.AddTab("Quests", "rbxassetid://10709781824", true),
@@ -51552,6 +51508,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		  scan(zone.priotoken)
 			elseif mode=="refresh" then
 				scan(zone.bufftoken,"refresh")
+				if zone.activebuff then scan(zone.activebuff,"refresh") end
 			elseif mode=="honey" then
 				if ctx.loot2 or not ctx.loot and not t12.autofarm.ignorehoney then scan(zone.treattoken) end
 			else
@@ -51907,7 +51864,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		p.atlasPriority=t19
 		p.consumed=consumed
 		local function tokenZone()
-			return {token={},tokenlink={},priotoken={},priotokenloot={},bufftoken={},precisiontoken={},treattoken={},petal={}}
+			return {token={},tokenlink={},priotoken={},priotokenloot={},bufftoken={},activebuff={},precisiontoken={},treattoken={},petal={}}
 		end
 		local function tokenRank(obj,link)
 		 local id
@@ -51940,9 +51897,16 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 						if left and left>=5 then continue end
 					end
 					if rank and not context.ignoreprio then
-					 t18.order[obj]=rank
-					 bind(zone.tokenlink,obj,obj.Position,list,obj,obj)
-					 continue
+						t18.order[obj]=rank
+						bind(zone.tokenlink,obj,obj.Position,list,obj,obj)
+						-- A higher-ranked maintenance task can claim the same ability token.
+						local effect=t67["rbxassetid://"..id] or t67["http://www.roblox.com/asset/?id="..id]
+						if effect=="Precision" and context.crosshairMode=="precisemaintain" then
+							bind(zone.precisiontoken,obj,obj.Position,list,obj,obj)
+						elseif effect and t1.priority.buffrefresh<t1.priority.tokenlink then
+							bind(zone.activebuff,obj,{Position=obj.Position,Buff=effect},list,obj,obj)
+						end
+						continue
 					end
 					local pos=obj.Position
 					local buff=t67["rbxassetid://"..id] or t67["http://www.roblox.com/asset/?id="..id]
@@ -52127,6 +52091,17 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 						local priority=t1.priority.token
 						if rank and not context.ignoreprio then
 							priority=t1.priority.tokenlink
+							if id=="8173559749" and context.crosshairMode=="precisemaintain" then
+								priority=math.min(priority,t1.priority.precisemaintain)
+							elseif t1.priority.buffrefresh<priority then
+								local effect=t67["rbxassetid://"..id] or t67["http://www.roblox.com/asset/?id="..id]
+								if effect then
+									local tile=u61(BuffTile.GetBuffTile,effect)
+									if not tile or not tile.TimerStart or (tile.TimerDur or 0)-(workspace:GetServerTimeNow()-tile.TimerStart)<=4 then
+										priority=t1.priority.buffrefresh
+									end
+								end
+							end
 						elseif id=="1472135114" or id=="2028574353" then
 							if not context.loot2 and (context.loot or not cfg.autofarm.farmHoneyTokens) then continue end
 							priority=t1.priority.honeytoken
@@ -66944,26 +66919,12 @@ more accurate dodging]],
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
 
-				Settings.AddButton("Export Config To Clipboard", function()
-					if not saveConfig() then return end
-					if not isfile("atlas/" .. config2 .. ".json") then
-						ui.Notify("Config", "Config not found")
-					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. config2 .. ".json"))
-
-						if not ok then
-							warn(result)
-							ui.Notify("Config Error", "Failed to load config")
-						else
-							result.webhook = {}
-							result.detected = {}
-							result.toys.stackselect = false
-							result.toys.discardselect = false
-							setclipboard(HttpService:JSONEncode(result))
-							ui.Notify("Config", "Exported config " .. config2 .. " to clipboard")
-						end
-					end
-				end, 175)
+				Settings.AddButton("Export Config To Clipboard",function()
+					profiles.export(config2,false)
+				end,175)
+				Settings.AddButton("Export Config To TXT",function()
+					profiles.export(config2,true)
+				end,165)
 
 				Settings.AddButton("Delete Config", function()
 					if not isfile("atlas/" .. config2 .. ".json") then
