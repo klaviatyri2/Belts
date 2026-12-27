@@ -9493,43 +9493,20 @@ do
 				return
 			end
 
-			connections:Add("stations", Stations.ChildAdded:Connect(function(child)
-				local Sign = child:FindFirstChild("Sign")
-
-				if not Sign then
-					local connection = nil
-
-					connection = child.ChildAdded:Connect(function(child2)
-						if child2.Name == "Sign" then
-							local FrontDecal = child2:FindFirstChild("FrontDecal")
-
-							if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749" then
-								local connection2 = nil
-
-								connection2 = child2.ChildAdded:Connect(function(child3)
-									if child3.Name == "FrontDecal" then
-										if child3.Texture == "http://www.roblox.com/asset/?id=8173559749" then
-											tracked.precisemark[child] = true
-										end
-
-										connection2:Disconnect()
-									end
-								end)
-							else
-								tracked.precisemark[child] = true
-							end
-
-							connection:Disconnect()
-						end
-					end)
-				else
-					local FrontDecal = Sign:FindFirstChild("FrontDecal")
-
-					if not (not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
-						tracked.precisemark[child] = true
-					end
+			local function noticeStation(child)
+				local sign=child:FindFirstChild("Sign")
+				local decal=sign and sign:FindFirstChild("FrontDecal")
+				if decal and ui.priorities.id(decal.Texture)=="8173559749" then
+					tracked.precisemark[child]=true
 				end
+			end
+			connections:Add("stations",Stations.DescendantAdded:Connect(function(obj)
+				if obj.Name~="FrontDecal" and obj.Name~="Sign" and obj.Parent~=Stations then return end
+				local child=obj
+				while child and child.Parent~=Stations do child=child.Parent end
+				if child then noticeStation(child) end
 			end))
+			for _,child in ipairs(Stations:GetChildren()) do noticeStation(child) end
 
 			connections:Add("stations2", Stations.ChildRemoved:Connect(function(child)
 				tracked.precisemark[child] = nil
@@ -50423,7 +50400,27 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
 		local refreshOverlap, t22
-		-- Finish the current Scorching cast before accepting another movement target.
+		-- Only an untouched practice group can be used for a purple-only pass.
+		local function markTarget(ctx)
+			local best,dist
+			local here=HumanoidRootPart.Position
+			for obj,row in pairs(t18.precise) do
+				if not row.Mark or row.Touched or row.Field~=u66 or t18.collected[obj]
+					or (p.retryPrecise[obj] or 0)>os.clock() then continue end
+				local pt=row.Position
+				local d=(pt.X-here.X)^2+(pt.Z-here.Z)^2
+				if dist and d>=dist or ctx.avoid and v123(pt,ctx.avoid) then continue end
+				if math.sqrt(d)>Humanoid.WalkSpeed*(row.End-os.clock())+3 then continue end
+				local viable=true
+				for other,v in pairs(t18.precise) do
+					if other~=obj and t18.precisegroup[other]==t18.precisegroup[obj]
+						and (v.Touched or t18.collected[other]) then viable=false break end
+				end
+				if viable then best,dist=obj,d end
+			end
+			return best
+		end
+		-- Resume an active cast after higher-priority Target Practice work.
 		local function holdCast(ctx)
 			local now=os.clock()
 			local deadline=p.xUntil
@@ -50480,7 +50477,6 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			Humanoid:Move(distance>1.5 and Vector3.new(dx/distance,0,dz/distance) or Vector3.zero,false)
 			return true
 		end
-		t1:Add("xrefresh",holdCast,true,"xflame",{"loot","nowait"})
 		-- A complete Target Practice refresh takes precedence over every field pickup.
 		local function needsPrecision()
 			local started,stacks=u61(BuffTile.GetBuffInfo,"Precision")
@@ -50545,6 +50541,65 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 			return true
 		end,true,"precise",{"loot","nowait"})
+		local passedPractice=setmetatable({}, {__mode="k"})
+		t1:Add("markfirst",function(ctx)
+			if not ctx.needMarks then return end
+			local target=markTarget(ctx)
+			if not target then
+				-- The third crosshair and its purple colour can arrive after the first two.
+				for obj,row in pairs(t18.precise) do
+					if row.Field==u66 and not t18.collected[obj] and ((p.retryPrecise[obj] or 0)>os.clock()
+						or not row.Touched and row.End-os.clock()>2.12) then
+						Humanoid:Move(Vector3.zero,false)
+						return true
+					end
+				end
+				return
+			end
+			local avoid=ctx.avoid and table.clone(ctx.avoid) or {}
+			for obj,row in pairs(t18.precise) do
+				if obj~=target and not row.Touched and row.Field==u66 then avoid[row.Position]=8 end
+			end
+			local goal=t18.precise[target].Position
+			local path={{Position=goal}}
+			if next(avoid) and v123(goal,avoid) then
+				local nodes,links=u130(avoid)
+				path=u131(ctx,HumanoidRootPart.Position,goal,nil,nodes,links)
+			end
+			if not path or #path==0 then
+				p.retryPrecise[target]=os.clock()+.1
+				Humanoid:Move(Vector3.zero,false)
+				return true
+			end
+			-- Leave the circle immediately. Only the remaining targets stay off limits.
+			local step=1
+			while not ctx.cancelled and not ctx.cancelled2 do
+				local row=t18.precise[target]
+				if not row or os.clock()>=row.End or not cfg.autofarm.farmprecisemark then break end
+				local here=HumanoidRootPart.Position
+				local pt=path[step].Position
+				local dx,dz=pt.X-here.X,pt.Z-here.Z
+				local d=math.sqrt(dx*dx+dz*dz)
+				if row.Touched or step==#path and d<=1.5 then
+					for obj,id in pairs(t18.precisegroup) do
+						local other=t18.precise[obj]
+						if other and id==t18.precisegroup[target] then
+							passedPractice[obj]={untilTime=other.End,avoid=obj~=target}
+						end
+					end
+					break
+				elseif step<#path and d<=2.25 then
+					step+=1
+					continue
+				else
+					Humanoid:Move(Vector3.new(dx/d,0,dz/d),false)
+				end
+				RunService.Heartbeat:Wait()
+			end
+			if Humanoid.Parent then Humanoid:Move(Vector3.zero,false) end
+			return true
+		end,true,"precise",{"loot","nowait"})
+		t1:Add("xrefresh",holdCast,true,"xflame",{"loot","nowait"})
 		t1:Add("petals", function(p476)
 			if not (t12.autofarm.petals or not not t12.autoquest.enabled and t30.tasks.petals) then
 				return
@@ -50888,7 +50943,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 
 				n76 += 1
 
-				if v.Touched or v.Field ~= u66 or t18.collected[k] then
+				if v.Touched or v.Field ~= u66 or t18.collected[k] or (p.retryPrecise[k] or 0)>os.clock() then
 					continue
 				end
 
@@ -51218,9 +51273,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 						return true
 					end
 
-					if not v3021 then
+			if not v3021 then
 						t6.warn("No path to precise found")
-						t18.collected[v3016] = true
+				p.retryPrecise[v3016]=os.clock()+.1
 
 						return true
 					end
@@ -51240,9 +51295,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					if v3024 or t12.autofarm.precisemarkstand and not u61(BuffTile.GetBuffInfo, "Scorching Star Aura") then
 						local now2 = os.clock()
 
-						t1.task2.priority = t1.priority.preciseavoid
+				t1.task2.priority = t1.priority.preciseavoid
 
-						while not p473.cancelled and not p473.cancelled2 and precise2[v3016] and os.clock() - now2 < 4 do
+				while not p473.cancelled and not p473.cancelled2 and precise2[v3016] and os.clock() - now2 < 4 do
 							RunService.Heartbeat:Wait()
 						end
 					end
@@ -53556,12 +53611,20 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				for id,item in pairs(list) do
 					local obj=recorded and item or id
 					local ends=recorded and obj.End or (tracked.spawned[obj] or since(obj,now))+2.5
+				local passed=passedPractice[obj]
+				if passed and passed.untilTime>now then
+					if passed.avoid and obj.Position and fieldOf(obj,obj.Position)==u66 then
+						context.avoid=context.avoid or {}
+						context.avoid[obj.Position]=8
+					end
+					continue
+				end
 					if obj.Position and ends>now then
 						local row={Field=fieldOf(obj,obj.Position),Position=obj.Position,End=ends,
 							Touched=recorded and obj.Touched or not recorded and obj.BrickColor.Name=="Flint",
 							Mark=recorded and obj.Mark or not recorded and obj.BrickColor.Name=="Alder"}
 						bind(t18.precise,obj,row,list,id,obj)
-						t18.precisegroup[obj]=recorded and tracked.precisegroup[id] or "native"
+					t18.precisegroup[obj]=tracked.precisegroup[id] or "native"
 					end
 				end
 			end
@@ -53573,7 +53636,13 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				-- A station can be listed by both its model and its event ID.
 				local mark=tracked.marks[key]
 				local id=type(mark)=="table" and mark.Model or key
-				t18.precisemark[id]=true
+				local pt=type(mark)=="table" and mark.Position
+				if typeof(id)=="Instance" then
+					if not id.Parent then continue end
+					local base=id:FindFirstChild("Base") or id:FindFirstChild("Sign")
+					pt=base and base.Position or pt
+				end
+				if pt and v68(pt)==u66 then t18.precisemark[id]=true end
 			end
 			for balloon in pairs(tracked.balloons) do
 				local body,owner=balloon:FindFirstChild("BalloonBody"),balloon:FindFirstChild("PlayerName")
@@ -53684,6 +53753,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				end
 			end
 			if not t1.task2 then return end
+			if t1.task2.name=="precisionrefresh" then return end
+			if t1.task2.name~="markfirst" and context.needMarks and markTarget(context) then context.cancelled2=true return end
 			if context.checkPrecision and not context.refreshPrecision and next(t18.precise)
 				and now>=context.checkPrecision then
 				context.checkPrecision=now+.2
@@ -53715,7 +53786,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					end
 				end
 			end
-			if p.xUntil and p.xUntil>now and p.xUntil~=t1.tasks.xflame
+			if t1.task2.name~="markfirst" and p.xUntil and p.xUntil>now and p.xUntil~=t1.tasks.xflame
 				and (t1.priority.xflame<t1.task2.priority or cfg.face and cfg.face.refresh and cfg.face.fires
 					and (p.scorchActive() or u61(BuffTile.GetBuffInfo,"Scorching Star Aura"))) then
 				context.cancelled2=true
@@ -53778,6 +53849,9 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			local zone=objects(now,f)
 			if f.autoxflame then t18.xflame,t18.scorching=p.counters() end
 			local precise=next(t18.precise)~=nil
+			local count=0
+			for _ in pairs(t18.precisemark) do count+=1 end
+			context.needMarks=f.farmprecisemark and count<3 and not (opts.loot or opts.nowait)
 			if (f.farmprecise or f.farmprecisemark) and not (opts.loot or opts.nowait) then
 				context.refreshPrecision=precise and needsPrecision()
 				context.checkPrecision=now+.2
@@ -53805,7 +53879,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			if f.farmblooms or f.farmpetals or opts.petals then watch(tracked.petals,"petals") end
 			if f.farmcombococonuts then watch(tracked.combococonuts,"combococonut") end
 			if f.farmprecise or f.farmprecisemark or cfg.convert.standInPrecise then
-				local taskName=context.refreshPrecision and "precisionrefresh" or "preciseavoid"
+				local taskName=context.refreshPrecision and "precisionrefresh" or context.needMarks and "markfirst" or "preciseavoid"
 				watch(tracked.precise2,taskName)
 				watch(tracked.precise,taskName)
 			end
