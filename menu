@@ -64,6 +64,7 @@ local cfg = {
 		walkspeed2 = 1.5,
 		movement = "Walk",
 		tweenspeed = 6,
+		raretweenspeed = 20,
 		jumpshortcuts = false,
 		cannon = false,
 	},
@@ -1366,6 +1367,13 @@ local function distanceTo(target, flat)
 	end
 
 	return (position - (vector or target)).magnitude
+end
+
+local function createRareTween(target)
+	local distance = distanceTo(target)
+	local speed = math.clamp(tonumber(cfg.vars.raretweenspeed) or 20, 1, 40) * 10
+	local info = TweenInfo.new(distance / speed, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+	return TweenService:Create(getRootPart(), info, { CFrame = CFrame.new(target) }), distance
 end
 
 local function findMatch(list, text, byKey)
@@ -9278,8 +9286,7 @@ do
 
 	if workspace:FindFirstChild("Collectibles") then
 		local function v69(target)
-			local distance = distanceTo(target)
-			local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(target) })
+			local tween, distance = createRareTween(target)
 			stopMovement()
 			logger.log("Collecting rare item")
 			state.fasttween = true
@@ -45911,8 +45918,7 @@ do
 					end)
 				end
 			else
-				local distance = distanceTo(tokenData.Pos)
-				local tween = TweenService:Create(getRootPart(), TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), { CFrame = CFrame.new(tokenData.Pos) })
+				local tween, distance = createRareTween(tokenData.Pos)
 				stopMovement()
 				state.fasttween = true
 				tween:Play()
@@ -64610,6 +64616,11 @@ do
 		end
 	end
 	if saved then mergeTable(cfg, saved) end
+	-- Older profiles stored the rare tween speed in studs per second.
+	local vars = saved and saved.vars
+	if type(vars) == "table" and vars.raretweenspeed == nil and tonumber(vars.fastraretweenspeed) then
+		cfg.vars.raretweenspeed = math.clamp(math.round(tonumber(vars.fastraretweenspeed) / 10), 1, 40)
+	end
 			if saved and saved.autofarm and saved.autofarm.farmHoneyTokens==nil then
 				cfg.autofarm.farmHoneyTokens=saved.autofarm.ignorehoneytokens==false
 			end
@@ -68169,6 +68180,7 @@ Are you sure you want to enable it?]])
 						ui.Notify("Fast Tween To Rares", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
 					end
 				end, "detected", "fastraretween")
+				detectedFolder.AddSlider("Fast Tween To Rares Speed", nil, 1, 40, "vars", "raretweenspeed", { Left = true })
 
 				local eggIconIds = {
 					Sticker = "Sticker",
