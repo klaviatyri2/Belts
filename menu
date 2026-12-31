@@ -1369,11 +1369,28 @@ local function distanceTo(target, flat)
 	return (position - (vector or target)).magnitude
 end
 
-local function createRareTween(target)
-	local distance = distanceTo(target)
+local function playRareTween(target)
+	local root, humanoid = getRootPart(), getHumanoid()
+	if state.fasttween or humanoid.Health <= 0 then return end
 	local speed = math.clamp(tonumber(cfg.vars.raretweenspeed) or 20, 1, 40) * 10
-	local info = TweenInfo.new(distance / speed, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-	return TweenService:Create(getRootPart(), info, { CFrame = CFrame.new(target) }), distance
+	local info = TweenInfo.new((root.Position - target).Magnitude / speed, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+	local tween = TweenService:Create(root, info, { CFrame = CFrame.new(target) })
+	stopMovement()
+	state.fasttween = true
+	tween.Completed:Once(function(status)
+		if status == Enum.PlaybackState.Completed then
+			-- Keep the movement lock through the pickup pause, without preventing landing.
+			local untilTime = os.clock() + 0.5
+			while state and state.fasttween and os.clock() < untilTime
+				and root.Parent and root.Parent == localPlayer.Character and humanoid.Health > 0 do
+				humanoid:Move(Vector3.zero, false)
+				root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
+				RunService.PreSimulation:Wait()
+			end
+		end
+		if state then state.fasttween = nil end
+	end)
+	tween:Play()
 end
 
 local function findMatch(list, text, byKey)
@@ -1700,7 +1717,7 @@ do
 		return run.drop
 	end
 	function combo.collect(obj,ctx)
-		if not obj or obj~=combo.target(ctx.combo) then return end
+		if state.fasttween or not obj or obj~=combo.target(ctx.combo) then return end
 		local session=run
 		local fast=session.phase=="active"
 		local pos=obj.Position
@@ -9285,17 +9302,6 @@ do
 	end
 
 	if workspace:FindFirstChild("Collectibles") then
-		local function v69(target)
-			local tween, distance = createRareTween(target)
-			stopMovement()
-			logger.log("Collecting rare item")
-			state.fasttween = true
-			tween:Play()
-			tween.Completed:Wait()
-			task.wait(distance > 200 and 0.3 or 0.1)
-			state.fasttween = nil
-		end
-
 		connections:Add("collectibles", workspace.Collectibles.ChildAdded:Connect(function(n)
 			if not n:IsA("BasePart") or ui.priorities.isLob(n) then return end
 			local face=n:FindFirstChild("FrontDecal")
@@ -9303,7 +9309,8 @@ do
 			local u=face.Texture
 
 			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
-				v69(n.Position)
+				logger.log("Collecting rare item")
+				playRareTween(n.Position)
 			elseif u == "rbxassetid://1629547638" then
 				tracked.tokenlink[n] = true
 			else
@@ -10964,7 +10971,7 @@ local convertHoney, nightMemoryMatch
 
 do
 	tweenTo = function(position2, gentle, skipCaveCheck)
-		if getHumanoid().Health == 0 then
+		if state.fasttween or getHumanoid().Health == 0 then
 			error("return", 0)
 		end
 
@@ -45918,17 +45925,7 @@ do
 					end)
 				end
 			else
-				local tween, distance = createRareTween(tokenData.Pos)
-				stopMovement()
-				state.fasttween = true
-				tween:Play()
-				threadCount += 1
-
-				threads:Add(threadCount, function()
-					tween.Completed:Wait()
-					task.wait(distance > 200 and 0.3 or 0.1)
-					state.fasttween = nil
-				end)
+				playRareTween(tokenData.Pos)
 			end
 		end,
 		DupedTokenSpawn = function(owner, tokenData)
@@ -51257,6 +51254,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		 return true
 		end
 		t1:Add("showers",function(ctx)
+			if state.fasttween then return end
 			if cfg.detected.fastshowertween then
 				-- 1.2: oldest eligible star in the last second before impact.
 				local now=os.clock()
@@ -52306,6 +52304,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 
 		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, stepOptions, kind)
+			if state.fasttween then return end
 			if not useTween then
 				if (reachDistance or 5) < distanceTo(object.Position, true) then
 					getHumanoid():MoveTo(object.Position)
@@ -68016,6 +68015,7 @@ Are you sure you want to enable it?]])
 				local now2 = nil
 
 				local function flyTo(target, trackedCategory)
+					if state.fasttween then return end
 					local now3, reachedNear = os.clock()
 					local rootPart = getRootPart()
 					local humanoid = getHumanoid()
@@ -68063,6 +68063,11 @@ Are you sure you want to enable it?]])
 							end
 							break
 						else
+							AlignPosition:Destroy()
+							AlignOrientation:Destroy()
+							if humanoid:GetState() == Enum.HumanoidStateType.Physics then
+								humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+							end
 							return
 						end
 					end
