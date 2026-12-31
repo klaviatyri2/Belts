@@ -65,6 +65,7 @@ local cfg = {
 		movement = "Walk",
 		tweenspeed = 6,
 		raretweenspeed = 20,
+		raretweendelay = 0.5,
 		jumpshortcuts = false,
 		cannon = false,
 	},
@@ -1380,7 +1381,8 @@ local function playRareTween(target)
 	tween.Completed:Once(function(status)
 		if status == Enum.PlaybackState.Completed then
 			-- Keep the movement lock through the pickup pause, without preventing landing.
-			local untilTime = os.clock() + 0.5
+			local delaySeconds = math.clamp(tonumber(cfg.vars.raretweendelay) or 0.5, 0, 3)
+			local untilTime = os.clock() + delaySeconds
 			while state and state.fasttween and os.clock() < untilTime
 				and root.Parent and root.Parent == localPlayer.Character and humanoid.Health > 0 do
 				humanoid:Move(Vector3.zero, false)
@@ -68186,6 +68188,7 @@ Are you sure you want to enable it?]])
 					end
 				end, "detected", "fastraretween")
 				detectedFolder.AddSlider("Fast Tween To Rares Speed", nil, 1, 40, "vars", "raretweenspeed", { Left = true })
+				detectedFolder.AddSlider("Fast Tween To Rares Delay (s)", nil, 0, 3, "vars", "raretweendelay", { Left = true, Decimal = true })
 
 				local eggIconIds = {
 					Sticker = "Sticker",
