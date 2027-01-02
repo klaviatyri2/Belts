@@ -65,6 +65,7 @@ local cfg = {
 		movement = "Walk",
 		tweenspeed = 6,
 		raretweenspeed = 20,
+		altcombospeed = 40,
 		raretweendelay = 0.5,
 		jumpshortcuts = false,
 		cannon = false,
@@ -1600,23 +1601,49 @@ do
 		if alt then return cfg.autofarm.autocombocatcher==true end
 		return cfg.detected.fastcoconuttween==true and not cfg.autofarm.autocombocatcher
 	end
+	local function advance(drop)
+		run.phase,run.drop,run.deadline="active",drop,drop.End+5
+		run.followup=nil
+	end
+	local function switchToCombo(drop)
+		if not run then
+			local root=localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+			local zone=root and getFieldAt(root.Position)
+			local source=zone and zone.Name or currentFieldName
+			if not source then return end
+			run={source=source}
+			lastMessage=nil
+		end
+		advance(drop)
+	end
 	local function expire()
-		if run and (not running() or os.clock()>=run.deadline) then
+		local now=os.clock()
+		if run and (not running() or now>=run.deadline) then
 			combo.reset(run.phase=="active" and "Combo ended" or "First catch not confirmed")
+		end
+		-- The first disk can arrive before the local ability event.
+		if pending and (now-pending.start>pairingWindow or now>=pending.End) then
+			local drop=pending
+			pending=nil
+			if running() and cfg.autofarm.comboswitchfield and now<drop.End+5 then
+				switchToCombo(drop.followup or drop)
+			end
 		end
 	end
 	local function pairFirst()
-		if not pending or not activation or run then return end
+		if not pending or not activation or (run and run.phase~="active") then return end
 		if math.abs(pending.start-activation)>pairingWindow or os.clock()>=pending.End then return end
 		local zone=getFieldAt(pending.Position)
 		if not zone or not availableFields[zone.Name] then return end
+		if run and run.travel then run.travel:Cancel() end
+		pending.firstOwn=true
 		run={phase="drop",source=zone.Name,drop=pending,deadline=pending.End+1.5}
 		pending,activation,lastMessage=nil,nil,nil
 	end
 	-- Pair in either event order. A target player or a pre-existing buff
 	-- is not evidence that the local belt just triggered.
 	local function passive(changes)
-		if not running() or cfg.autofarm.comboswitchfield or type(changes)~="table" then return end
+		if not running() or type(changes)~="table" then return end
 		expire()
 		for name,change in pairs(changes) do
 			if type(name)~="string" or type(change)~="table" then continue end
@@ -1630,7 +1657,7 @@ do
 			elseif used or change.Action=="Remove" then
 				charge=nil
 			end
-			if used and not run then
+			if used and (not run or run.phase=="active") then
 				activation=os.clock()
 				pairFirst()
 			end
@@ -1644,20 +1671,20 @@ do
 		expire()
 		local now=os.clock()
 		local drop={Name=true,Position=data.Pos,Points=points,start=now,End=now+duration}
-		local prev=run and run.drop or pending
+		local prev=pending or (run and run.drop)
 		if prev and prev.Points==points and prev.Position==drop.Position and prev.End>now then return end
-		if cfg.autofarm.comboswitchfield then
-			if not run then
-				local root=localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
-				local zone=root and getFieldAt(root.Position)
-				local source=zone and zone.Name or currentFieldName
-				if not source then return end
-				run={phase="active",source=source}
-				lastMessage=nil
+		if run and run.phase~="active" then
+			-- Never leave the first disk for an early follow-up or a second combo.
+			if points<=0 or not run.started or not localPlayer.Character or distanceTo(run.drop.Position,true)>10 then return end
+			if run.phase=="drop" then
+				run.followup=drop
+			else
+				advance(drop)
 			end
-		elseif not run then
-			if points~=0 then return end
-			if pending and now-pending.start<=pairingWindow then
+			return
+		end
+		if points==0 then
+			if pending then
 				pending,activation=nil,nil
 				lastMessage="Overlapping combos  ·  staying on field"
 				return
@@ -1665,17 +1692,16 @@ do
 			pending=drop
 			pairFirst()
 			return
-		elseif points==0 then
-			combo.reset("Overlapping combos  ·  staying on field")
-			return
-		elseif points<=run.drop.Points then
-			return
-		elseif run.phase~="active" then
-			-- Positive points confirm the kick only after reaching our own first disk.
-			if not run.started or not localPlayer.Character or distanceTo(run.drop.Position,true)>10 then return end
-			run.phase="active"
 		end
-		run.drop,run.deadline=drop,drop.End+5
+		if pending then
+			if cfg.autofarm.comboswitchfield then pending.followup=drop end
+			return
+		end
+		if cfg.autofarm.comboswitchfield then
+			switchToCombo(drop)
+		elseif run and points>run.drop.Points then
+			advance(drop)
+		end
 	end
 	function combo.listen(enable)
 		connections:Cancel("BeltsComboFX")
@@ -1683,9 +1709,7 @@ do
 		if not enable then return end
 		local events=gameApi.Events or ReplicatedStorage.Events
 		connections:Add("BeltsComboFX",events.LocalFX.OnClientEvent:Connect(falling))
-		if not cfg.autofarm.comboswitchfield then
-			connections:Add("BeltsComboPassive",events.PlayerAbilityEvent.OnClientEvent:Connect(passive))
-		end
+		connections:Add("BeltsComboPassive",events.PlayerAbilityEvent.OnClientEvent:Connect(passive))
 	end
 	function combo.switchEnabled()
 		return combo.enabled(true) and cfg.autofarm.comboswitchfield==true
@@ -1703,6 +1727,10 @@ do
 		combo.listen(cfg.autofarm.autocombocatcher)
 		saveConfig()
 	end
+	function combo.firstPending()
+		expire()
+		return run and run.phase=="drop" and os.clock()<run.drop.End
+	end
 	function combo.pending()
 		expire()
 		return run and (run.phase=="active" or run.phase=="drop" and os.clock()<run.drop.End)
@@ -1715,7 +1743,7 @@ do
 			if run.drop.Points<30 and run.drop.End-os.clock()>1.5 then return end
 			local zone=getFieldAt(run.drop.Position)
 			if not zone or not availableFields[zone.Name] then return end
-		elseif active or run.phase~="drop" or currentFieldName~=run.source then return end
+		elseif run.phase~="drop" or currentFieldName~=run.source then return end
 		return run.drop
 	end
 	function combo.collect(obj,ctx)
@@ -1729,7 +1757,8 @@ do
 		if fast then
 			local distance=distanceTo(pos,true)
 			if distance>8 then
-				travel=TweenService:Create(getRootPart(),TweenInfo.new(distance/800,Enum.EasingStyle.Linear,Enum.EasingDirection.Out),{CFrame=CFrame.new(pos)})
+				local speed=math.clamp(tonumber(cfg.vars.altcombospeed) or 40,1,40)*10
+				travel=TweenService:Create(getRootPart(),TweenInfo.new(distance/speed,Enum.EasingStyle.Linear,Enum.EasingDirection.Out),{CFrame=CFrame.new(pos)})
 				session.travel=travel
 				travel:Play()
 			end
@@ -1745,14 +1774,19 @@ do
 		if travel and travel.PlaybackState==Enum.PlaybackState.Playing then travel:Cancel() end
 		session.travel=nil
 		if run==session and session.drop==obj and not fast and os.clock()>=obj.End then
-			if distanceTo(pos,true)<=10 then session.phase="catch"
-			else combo.reset("First catch not confirmed") end
+			if distanceTo(pos,true)>10 then
+				combo.reset("First catch not confirmed")
+			elseif session.followup then
+				advance(session.followup)
+			else
+				session.phase="catch"
+			end
 		end
 		return true
 	end
 	function combo.field()
 		expire()
-		if run and run.phase=="catch" then return run.source end
+		if run and run.phase~="active" then return run.source end
 		if not run or run.phase~="active" then return nil end
 		if not run.dest then
 			local best
@@ -3343,7 +3377,7 @@ do
 				label(second,"Function","Switch Field",18,9,360,34,18,bold,white)
 				local rail2=rect(second,"Track",402,13,48,28,color_5,14)
 				local knob2=rect(rail2,"Thumb",3,3,22,22,white,11)
-				local hint=label(second,"Description","Move to the nearest other field on any combo, including yours. Fast Tween starts without a first catch.",18,50,432,38,14,mid,sub)
+				local hint=label(second,"Description","Catch your first coconut before switching fields. Other combos skip the first catch.",18,50,432,38,14,mid,sub)
 				hint.TextWrapped=true
 				hint.TextYAlignment=Enum.TextYAlignment.Top
 				local rule2=rect(card,"AltRule",18,189,432,1,color_4)
@@ -50015,13 +50049,13 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 			local function combo(opts)
 				local f=cfg.autofarm
-				if f.autocombocatcher and not ui.combo.target(opts.combo) then return end
+				local obj=f.autocombocatcher and ui.combo.target(opts.combo)
+				if f.autocombocatcher and (not obj or obj.firstOwn) then return obj end
 				if f.comboamount>0 and f.comboamount<100 then
 				 local start,count=secureCall(gameApi.AtlasBuffTile.GetBuffInfo,"Coconut Combo")
 				 if start and count and workspace:GetServerTimeNow()-start<10 and count>=f.comboamount then return end
 				end
 				if f.autocombocatcher then
-					local obj=ui.combo.target(opts.combo)
 					if obj and clear(opts,obj.Position) then return obj end
 					return
 				end
@@ -52114,7 +52148,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 			if not t1.task2 then return end
 			if cfg.autofarm.autocombocatcher and not context.combo and not context.loot
-				and t1.priority.combococonut<t1.task2.priority and ui.combo.pending() then
+				and ((ui.combo.firstPending() and t1.task2.name~="combococonut")
+					or (t1.priority.combococonut<t1.task2.priority and ui.combo.pending())) then
 				context.cancelled2=true
 				return
 			end
@@ -64764,6 +64799,7 @@ do
 				do
 					local coconutFolder=farming.AddFolder("Coconut Combo")
 					coconutFolder.AddButton("Configure combo",ui.openCoconutCombo,190)
+					coconutFolder.AddSlider("Alt Combo Tween Speed", nil, 1, 40, "vars", "altcombospeed", { Left = true })
 					coconutFolder.Toggle(true)
 				end
 				local convertFolder = farming.AddFolder("Convert Settings")
